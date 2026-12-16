@@ -18,17 +18,42 @@ export async function resolvePostLink(browserTool,input){
   if(input.verifiedPosted!==true)throw new Error('Cần xác nhận Đã đăng trước khi lấy link bài.');
   const group=new URL(input.groupUrl);
   if(group.origin!=='https://www.facebook.com'||!/^\/groups\/[A-Za-z0-9._-]+\/$/.test(group.pathname))throw new Error('Link nhóm không hợp lệ.');
+  const first=input.selectionMode==='first_posted';
+  const binding=first?'first_posted':'send_time';
+  if(first)await browserTool('browser_navigate',{url:group.href});
   await browserTool('browser_navigate',{url:new URL('my_posted_content/',group).href});
+  if(first){
+    const order=resultData(await browserTool('browser_run_code',{code:`async(page)=>{
+      const newest=/^(Mới nhất trước|Newest first)$/i;
+      const combo=page.getByRole('combobox',{name:/sắp xếp|sort/i});
+      const button=page.getByRole('button',{name:/^(Mới nhất trước|Cũ nhất trước|Newest first|Oldest first)$/i});
+      const sort=await combo.count()===1?combo:button;
+      if(await sort.count()!==1)return {ok:false};
+      if(newest.test((await sort.innerText()).trim()))return {ok:true};
+      if(await sort.evaluate(el=>el.tagName==='SELECT')){
+        const labels=await sort.locator('option').allTextContents();
+        const label=labels.find(s=>newest.test(s.trim()));if(!label)return {ok:false};
+        await sort.selectOption({label});return {ok:true};
+      }
+      await sort.click({timeout:5000});
+      const options=page.getByRole('option',{name:newest}).or(page.getByRole('menuitem',{name:newest})).or(page.getByRole('menuitemradio',{name:newest}));
+      if(await options.count()!==1)return {ok:false};
+      await options.click({timeout:5000});return {ok:true};
+    }`}));
+    if(!order.ok)return {status:'blocked',reason:'Chưa xác nhận được thứ tự Mới nhất trước trong mục Đã đăng.'};
+    const marked=resultData(await browserTool('browser_run_code',{code:firstPostedCode({...input,markOnly:true})}));
+    if(!marked.firstPostedValid)return marked;
+  }
   await browserTool('browser_run_code',{code:`async(page)=>{
-    const more=page.getByRole('main').last().getByRole('button',{name:/^(See more|Xem thêm)$/i});
+    const more=${first?"page.locator('[data-recruit-first-post=\"true\"]')":"page.getByRole('main').last()"}.getByRole('button',{name:/^(See more|Xem thêm)$/i});
     for(let i=0;i<12 && await more.count();i++){
       if(!await more.first().isVisible())break;
       try{await more.first().click({timeout:2000});}catch{break;}
     }
     return 'Expanded posted content';
   }`});
-  const candidate=resultData(await browserTool('browser_run_code',{code:resolveLinkCode(input)}));
-  if(!candidate.matchesSendTime)return {status:'blocked',reason:candidate.reason||'Chưa xác định được bài thuộc đúng lượt gửi mới. Không mở bài cũ.'};
+  const candidate=resultData(await browserTool('browser_run_code',{code:first?firstPostedCode(input):resolveLinkCode(input)}));
+  if(!(first?candidate.firstPostedValid:candidate.matchesSendTime))return {status:'blocked',reason:candidate.reason||'Chưa xác định được đúng bài để mở.'};
   if(candidate.viewInGroup){
     const opened=resultData(await browserTool('browser_run_code',{code:`async(page)=>{
       const button=page.locator('[data-recruit-view-group="true"]');
@@ -44,11 +69,11 @@ export async function resolvePostLink(browserTool,input){
     }`}));
     const links=[...new Set([opened.url,...(opened.links||[])].map(url=>canonicalPostUrl(url,input.groupUrl)).filter(Boolean))];
     if(links.length>1)return {status:'blocked',reason:'Hộp bài viết có nhiều mã bài; chưa bình luận.'};
-    if(opened.opened)return {status:'opened',binding:'send_time',openedUrl:opened.url,...(links.length?{postUrl:links[0]}:{})};
-    if(links.length===1)return {status:'resolved',binding:'send_time',postUrl:links[0]};
+    if(opened.opened)return {status:'opened',binding,openedUrl:opened.url,...(links.length?{postUrl:links[0]}:{})};
+    if(links.length===1)return {status:'resolved',binding,postUrl:links[0]};
     return {status:'blocked',reason:'Đã bấm Xem trong nhóm nhưng chưa xác định được đúng hộp bài viết để bình luận.'};
   }
-  if(candidate.postUrl)return {...candidate,binding:'send_time'};
+  if(candidate.postUrl)return {...candidate,binding};
   if(!candidate.timestamp)return {status:'blocked',reason:candidate.reason||'Chưa tìm thấy permalink của đúng bài. Sẽ thử lấy link ở lượt quét sau.'};
   // Only the timestamp link of the unique matching post is allowed here.
   const opened=resultData(await browserTool('browser_run_code',{code:`async(page)=>{
@@ -59,7 +84,29 @@ export async function resolvePostLink(browserTool,input){
     return {url:page.url()};
   }`}));
   const postUrl=canonicalPostUrl(opened.url,input.groupUrl);
-  return postUrl?{status:'resolved',binding:'send_time',postUrl}:{status:'blocked',reason:'Đã mở thời điểm đăng nhưng Facebook chưa cung cấp link bài chính xác. Chưa gửi bình luận.'};
+  return postUrl?{status:'resolved',binding,postUrl}:{status:'blocked',reason:'Đã mở thời điểm đăng nhưng Facebook chưa cung cấp link bài chính xác. Chưa gửi bình luận.'};
+}
+
+export function firstPostedCode(input){return `async(page)=>await page.evaluate(${selectFirstPosted.toString()},${JSON.stringify(input)})`;}
+
+export function selectFirstPosted(input){
+  const norm=s=>String(s||'').normalize('NFC').replace(/\s+/g,' ').trim();
+  const read=n=>n.nodeType===3?n.textContent:n.tagName==='IMG'?(n.getAttribute('alt')||''):n.tagName==='BR'?' ':n.tagName==='BUTTON'||n.getAttribute?.('role')==='button'?'':[...n.childNodes].map(read).join(['DIV','P','LI'].includes(n.tagName)?' ':'');
+  const group=new URL(input.groupUrl);
+  if(location.origin!==group.origin||location.pathname.replace(/\/$/,'')!==group.pathname+'my_posted_content')return {status:'blocked',reason:'Chưa ở mục Đã đăng của đúng nhóm.'};
+  document.querySelectorAll('[data-recruit-first-post]').forEach(e=>e.removeAttribute('data-recruit-first-post'));
+  document.querySelectorAll('[data-recruit-view-group]').forEach(e=>e.removeAttribute('data-recruit-view-group'));
+  const view=[...document.querySelectorAll('[role="main"] button,[role="main"] [role="button"],[role="main"] a[href]')].filter(e=>e.getClientRects().length&&/^(Xem trong nhóm|View in group)$/i.test(norm(e.innerText||e.getAttribute('aria-label'))))[0];
+  if(!view)return {status:'blocked',reason:'Chưa thấy Xem trong nhóm ở bài đầu danh sách Đã đăng.'};
+  let card=view.closest('[role="article"]');
+  if(!card)for(let parent=view.parentElement;parent&&parent.getAttribute('role')!=='main';parent=parent.parentElement){if(parent.querySelector('h2,h3,[role="heading"]')&&parent.querySelector('[dir="auto"],[data-ad-preview="message"],[data-ad-comet-preview="message"]')){card=parent;break;}}
+  if(!card)return {status:'blocked',reason:'Chưa xác định được thẻ bài đầu tiên.'};
+  card.setAttribute('data-recruit-first-post','true');
+  if(input.markOnly)return {firstPostedValid:true};
+  const exact=[...card.querySelectorAll('[dir="auto"],[data-ad-preview="message"],[data-ad-comet-preview="message"]')].some(e=>e.getClientRects().length&&norm(read(e))===norm(input.caption));
+  if(!exact)return {status:'blocked',reason:'Bài đầu tiên không khớp nội dung bài vừa chuyển Đã đăng. Không chuyển sang bài cũ phía dưới.'};
+  view.setAttribute('data-recruit-view-group','true');
+  return {firstPostedValid:true,viewInGroup:true};
 }
 
 export function resolveLinkCode(input){

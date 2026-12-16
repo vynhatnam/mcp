@@ -143,14 +143,17 @@ class Service:
                 self.queue["message"] = "Đang gửi bản đã duyệt."
             result = await self.browser.call("publish", post=copy.deepcopy(post), url=target["url"])
             async with self.lock:
+                previous_approval = target.get('facebookApproval')
                 target.update(status="submitted", submittedAt=datetime.now(timezone.utc).isoformat(), facebookApproval='pending')
                 if isinstance(result, dict) and isinstance(result.get('data'), dict):
                     apply_observation(target, result['data'])
                 if all(t["status"] == "submitted" for t in post["targets"]):
                     post.update(status="published", publishedAt=datetime.now(timezone.utc).isoformat())
                     self.stop("Đã gửi hết danh sách. Bài có thể đang chờ quản trị viên duyệt.")
+                self.trigger_engagement(post, target, previous_approval)
                 self.store.save()
-                await self.engage_approved(post, target)
+                if target.get('engagementTriggeredAt'):
+                    await self.engage_approved(post, target)
         except Exception as error:
             async with self.lock:
                 target.update(status="uncertain" if click_possible else "failed", error=str(error))
@@ -178,6 +181,7 @@ class Service:
             target = next((t for t in post['targets'] if t['url'] == url), None) if post else None
             if target is None or target['status'] not in {'submitted', 'uncertain'}:
                 raise ValueError('Chỉ kiểm tra bài đã gửi hoặc chưa rõ kết quả gửi.')
+            previous_approval = target.get('facebookApproval')
             self.browser_busy = True
             request = dict(url=url, caption=post['caption'], attemptedAt=target.get('attemptedAt'), submittedAt=target.get('submittedAt'), postUrl=target.get('facebookPostUrl'))
             observation_started = now_iso()
@@ -192,6 +196,7 @@ class Service:
                 apply_observation(target, observation)
             if not post.get('deletedAt') and all(t['status']=='submitted' for t in post['targets']):
                 post.update(status='published', publishedAt=post.get('publishedAt') or now_iso())
+            self.trigger_engagement(post, target, previous_approval)
             self.store.save()
             try:
                 if observation.get('status') == 'approved':
@@ -199,6 +204,15 @@ class Service:
             finally:
                 self.browser_busy = False
             return copy.deepcopy(target)
+
+    def trigger_engagement(self, post, target, previous_approval):
+        if post.get('deletedAt') or target.get('facebookApproval') != 'approved' or target.get('facebookApprovalSource') != 'mcp_observation':
+            return
+        if target.get('engagementTriggeredAt') or target.get('engagementStatus') in {'started', 'done', 'uncertain'}:
+            return
+        # Also resume one verified legacy post that never reached the action step.
+        target.update(engagementTriggeredAt=now_iso(), engagementTriggeredFrom=previous_approval or 'unverified', engagementSelection='first_posted', engagementStatus='queued',
+                      engagementNote='Đã chuyển Đã đăng thành công. Đang mở nhóm → Đã đăng → bài đầu tiên → Xem trong nhóm.')
 
     async def engage_approved(self, post, target):
         # Caller holds the service lock. Persist intent before any browser write.
@@ -208,16 +222,17 @@ class Service:
         if target.get('approvalCheckStatus') != 'approved' or target.get('facebookApprovalSource') != 'mcp_observation':
             return
         link = target.get('facebookPostUrl')
+        selection = target.get('engagementSelection', 'send_time')
         opened_token = None
         if target.get('engagementStatus') in {'started', 'done', 'uncertain'}:
             return
-        if not link or target.get('facebookPostBinding') != 'send_time' or target.get('facebookPostAttemptedAt') != target.get('attemptedAt'):
+        if selection == 'first_posted' or not link or target.get('facebookPostBinding') != 'send_time' or target.get('facebookPostAttemptedAt') != target.get('attemptedAt'):
             target.update(engagementStatus='resolving', engagementNote='Đang tự lấy link của đúng bài trong mục Đã đăng.')
             self.store.save()
             try:
-                result = await self.browser.call('resolvePostLink', groupUrl=target['url'], caption=post['caption'], attemptedAt=target.get('attemptedAt'), submittedAt=target.get('submittedAt'), verifiedPosted=True)
+                result = await self.browser.call('resolvePostLink', groupUrl=target['url'], caption=post['caption'], attemptedAt=target.get('attemptedAt'), submittedAt=target.get('submittedAt'), verifiedPosted=True, selectionMode=selection)
                 data = (result or {}).get('data') or {}
-                if data.get('binding') != 'send_time':
+                if data.get('binding') != selection:
                     raise ValueError(data.get('reason') or 'Chưa xác minh được bài thuộc đúng lượt gửi mới; không tương tác bài cũ.')
                 link = canonical_post_url(data.get('postUrl'), target['url'])
                 if data.get('status') == 'opened' and data.get('openedPostToken'):
@@ -228,7 +243,7 @@ class Service:
                 if link:
                     target.update(facebookPostUrl=link, facebookPostId=link.rstrip('/').split('/')[-1])
                 target['engagementStatus'] = 'waiting'
-                target.update(facebookPostBinding='send_time', facebookPostAttemptedAt=target.get('attemptedAt'))
+                target.update(facebookPostBinding=selection, facebookPostAttemptedAt=target.get('attemptedAt'))
                 # Persist the exact destination before any like/comment command.
                 self.store.save()
             except Exception as error:
@@ -242,7 +257,7 @@ class Service:
             return
         if link:
             target.update(facebookPostUrl=link, facebookPostId=link.rstrip('/').split('/')[-1])
-        if any(t is not target and ((link and t.get('facebookPostUrl') == link) or (t['url']==target['url'] and p.get('caption')==post['caption'])) and t.get('engagementStatus') in {'started', 'done', 'uncertain'}
+        if any(t is not target and ((link and t.get('facebookPostUrl') == link) or (target.get('attemptedAt') and t['url']==target['url'] and t.get('attemptedAt')==target['attemptedAt'] and p.get('caption')==post['caption'])) and t.get('engagementStatus') in {'started', 'done', 'uncertain'}
                for p in self.store.posts for t in p['targets']):
             target.update(engagementStatus='done', engagementNote='Link bài này đã có lượt tương tác; không lặp lại.')
             self.store.save()

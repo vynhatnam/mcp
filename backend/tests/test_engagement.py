@@ -5,6 +5,35 @@ from backend.service import Service
 
 
 class EngagementTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stats_transition_triggers_first_post_flow_once_then_polling_does_not_repeat_it(self):
+        class Browser:
+            calls=[]
+            async def call(self,action,**kwargs):
+                self.calls.append(action)
+                if action=='checkApproval':return {'data':{'status':'approved','evidence':'own_content_approved','groupUrl':target['url']}}
+                if action=='resolvePostLink':
+                    assert target['facebookApproval']=='approved'
+                    assert kwargs['selectionMode']=='first_posted'
+                    assert 'engagementTriggeredAt' in target
+                    self.saved=store.db.execute('SELECT payload FROM posts WHERE id=?', ('test',)).fetchone()[0]
+                    return {'data':{'status':'opened','binding':'first_posted','openedPostToken':'event-token'}}
+                return {'data':{'status':'done'}}
+        with tempfile.TemporaryDirectory() as folder:
+            store=Store(folder)
+            try:
+                browser=Browser();service=Service(store,browser)
+                target={'url':'https://www.facebook.com/groups/123/','status':'submitted','facebookApproval':'pending'}
+                post={'id':'test','status':'published','caption':'content','targets':[target]};store.posts.append(post)
+                await service.check_approval('test',target['url'])
+                trigger=target['engagementTriggeredAt']
+                self.assertIn('approved',browser.saved)
+                self.assertEqual(browser.calls,['checkApproval','resolvePostLink','engagePost'])
+                await service.check_approval('test',target['url'])
+                self.assertEqual(browser.calls,['checkApproval','resolvePostLink','engagePost','checkApproval'])
+                self.assertEqual(target['engagementTriggeredAt'],trigger)
+                self.assertEqual(target['engagementStatus'],'done')
+            finally:store.close()
+
     async def test_opened_dialog_context_is_used_without_inventing_a_permalink(self):
         class Browser:
             calls=[]

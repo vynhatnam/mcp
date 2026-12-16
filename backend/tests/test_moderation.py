@@ -64,7 +64,7 @@ class ReadOnlyCheckTests(unittest.IsolatedAsyncioTestCase):
             async def call(self,action,**kwargs):
                 self.calls.append(action)
                 if self.fail:raise ValueError('Login required')
-                if action=='resolvePostLink':return {'data':{'status':'resolved','binding':'send_time','postUrl':'https://www.facebook.com/groups/123/posts/45/'}}
+                if action=='resolvePostLink':return {'data':{'status':'resolved','binding':kwargs.get('selectionMode','send_time'),'postUrl':'https://www.facebook.com/groups/123/posts/45/'}}
                 return {'data':{'status':'approved','postUrl':'https://www.facebook.com/groups/123/posts/45/','reason':'matched'}}
         with tempfile.TemporaryDirectory() as folder:
             store=Store(folder)

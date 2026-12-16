@@ -22,6 +22,30 @@ test('Canonical permalink parsing accepts post links only in the intended group'
   for(const value of ['https://evil.test/groups/123/posts/45/','https://www.facebook.com/groups/999/posts/45/','https://www.facebook.com/groups/123/','javascript:alert(1)'])assert.equal(canonicalPostUrl(value,group),null);
 });
 
+test('Approved event opens group then posted, sorts newest, opens first card and comments without time gating',async()=>{
+  const {chromium}=await import('playwright');const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const page=await browser.newPage();const visits=[];let wrongFirst=false;
+    await page.route('https://www.facebook.com/**',r=>r.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><main role="main"><select aria-label="Sắp xếp bài viết đã đăng" onchange="if(this.value==='new')document.getElementById('list').prepend(document.getElementById('new'))"><option value="old">Cũ nhất trước</option><option value="new">Mới nhất trước</option></select><div id="list"><section id="old"><h2>Long</h2><a href="#">7 ngày</a><div dir="auto">Content</div><button onclick="openPost('old')">Xem trong nhóm</button></section><section id="new"><h2>Long</h2><a href="#">1 giờ</a><div dir="auto">${wrongFirst?'Different content':'Content'}</div><button onclick="openPost('new')">Xem trong nhóm</button></section></div></main><script>function openPost(id){window.clicked=id;const d=document.createElement('div');d.setAttribute('role','dialog');d.innerHTML='<h2>Bài viết của Long</h2><div dir="auto">Content</div><button aria-pressed="true">Thích</button><input aria-label="Viết bình luận">';const box=d.querySelector('input');box.onkeydown=e=>{if(e.key==='Enter'){const p=document.createElement('p');p.textContent=box.value;box.value='';d.append(p);window.comments=(window.comments||0)+1}};document.body.append(d)}</script>`}));
+    const tool=async(name,args)=>{
+      if(name==='browser_navigate'){visits.push(args.url);await page.goto(args.url);return {content:[]};}
+      const data=await (0,eval)('('+args.code+')')(page);
+      return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
+    };
+    const input={groupUrl:'https://www.facebook.com/groups/123/',caption:'Content',verifiedPosted:true,selectionMode:'first_posted'};
+    const opened=await resolvePostLink(tool,input);
+    assert.equal(opened.status,'opened');assert.equal(opened.binding,'first_posted');
+    assert.equal(await page.evaluate(()=>window.clicked),'new');
+    assert.deepEqual(visits,[input.groupUrl,input.groupUrl+'my_posted_content/']);
+    assert.equal((await engagePost(tool,{...input,useOpenedPost:true,openedUrl:opened.openedUrl})).status,'done');
+    assert.equal(await page.evaluate(()=>window.comments),1);
+    wrongFirst=true;
+    assert.equal((await resolvePostLink(tool,input)).status,'blocked');
+    assert.equal(await page.evaluate(()=>window.clicked),undefined);
+    assert.equal(await page.locator('#old [data-recruit-view-group]').count(),0);
+  }finally{await browser.close();}
+});
+
 test('View in group opens the exact post dialog and comments there even when URL does not change',async()=>{
   const {chromium}=await import('playwright');
   const browser=await chromium.launch({channel:'msedge',headless:true});

@@ -12,7 +12,13 @@ SLOT_DURATION = timedelta(minutes=30)
 
 
 def posting_mode(post):
+    if post.get('scheduleMode') in {'once', 'batch'}:
+        return post['scheduleMode']
     return 'once' if len(post['groupUrls']) <= 3 else 'automatic'
+
+
+def daily_limit(post):
+    return int(post.get('dailyLimit', DAILY_LIMIT))
 
 
 @dataclass(frozen=True)
@@ -35,10 +41,15 @@ def plan_next(posts, post, earliest, active_slot=None):
     history = attempts(posts)
     for target in history:
         stamp = target.get('submittedAt') or target['attemptedAt']
-        due = max(due, parse_time(stamp).astimezone(VIETNAM) + timedelta(minutes=INTERVAL_MINUTES))
-    while daily_used(posts, due.date()) >= DAILY_LIMIT:
+        due = max(due, parse_time(stamp).astimezone(VIETNAM) + timedelta(minutes=post.get('intervalMinutes', INTERVAL_MINUTES)))
+    if posting_mode(post) == 'batch':
+        own = attempts([post])
+        if own and len(own) % post.get('batchSize', 3) == 0:
+            last = max(parse_time(t.get('submittedAt') or t['attemptedAt']) for t in own)
+            due = max(due, last.astimezone(VIETNAM) + timedelta(minutes=post.get('batchPauseMinutes', 30)))
+    while daily_used(posts, due.date()) >= daily_limit(post):
         due = datetime.combine(due.date() + timedelta(days=1), datetime.min.time(), VIETNAM)
-    if posting_mode(post) == 'once':
+    if posting_mode(post) in {'once', 'batch'}:
         return Plan(due.astimezone(timezone.utc))
     if active_slot:
         start = parse_time(active_slot).astimezone(VIETNAM)
@@ -47,7 +58,7 @@ def plan_next(posts, post, earliest, active_slot=None):
             return Plan(due.astimezone(timezone.utc), active_slot)
     day = due.date()
     for _ in range(370):
-        if daily_used(posts, day) < DAILY_LIMIT:
+        if daily_used(posts, day) < daily_limit(post):
             for hour, minute in SLOT_TIMES:
                 start = datetime.combine(day, datetime.min.time(), VIETNAM).replace(hour=hour, minute=minute)
                 key = start.astimezone(timezone.utc).isoformat()

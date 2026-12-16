@@ -3,8 +3,8 @@ import copy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from .domain import approved, duplicates, now_iso, parse_time, revision, require_group_available
-from .posting_policy import DAILY_LIMIT, INTERVAL_MINUTES, VIETNAM, daily_used, plan_next, posting_mode
-from .moderation import apply_observation
+from .posting_policy import INTERVAL_MINUTES, VIETNAM, daily_used, daily_limit, plan_next, posting_mode
+from .moderation import apply_observation, canonical_post_url
 
 
 class Service:
@@ -17,10 +17,13 @@ class Service:
         self.queue = {"postId": None, "running": False, "inFlight": False, "currentUrl": None,
                       "nextAt": None, "message": "Chưa chạy hàng chờ."}
         for post in store.posts:
-            post['intervalMinutes'] = INTERVAL_MINUTES
+            post.setdefault('intervalMinutes', INTERVAL_MINUTES)
             post['postingMode'] = posting_mode(post)
             post.setdefault("scheduledAt", None)
             for target in post["targets"]:
+                if target.get('engagementStatus') == 'uncertain' and 'Chưa xác minh được đúng tác giả, nội dung, thời điểm và mã bài để tương tác.' in target.get('engagementNote', ''):
+                    # Old worker failed at its preflight before any click or comment.
+                    target.update(engagementStatus='waiting', engagementNote='Chờ quét Đã đăng để mở đúng bài và tương tác.')
                 if target.get('engagementStatus') == 'started':
                     target.update(engagementStatus='uncertain', engagementNote='Ứng dụng dừng giữa lượt tương tác. Không tự thích/bình luận lại; hãy kiểm tra bài trên Facebook.')
                 if target["status"] == "submitting":
@@ -49,7 +52,7 @@ class Service:
 
     def park(self, post, plan):
         post.update(status='scheduled', scheduledAt=plan.when.isoformat(), scheduleRevision=revision(post), dispatchSlot=plan.slot)
-        self.stop('Đang chờ khung đăng tiếp theo.' if posting_mode(post) == 'automatic' else 'Đã đủ lượt hôm nay, chờ ngày tiếp theo.')
+        self.stop('Đang chờ thời điểm đăng tiếp theo theo cấu hình của bài.')
         self.queue.update(postId=post['id'], nextAt=plan.when.isoformat(), dispatchSlot=None)
 
     def check_start(self, post):
@@ -130,7 +133,7 @@ class Service:
                 approved(post)
                 require_group_available(self.store.posts, target['url'])
                 plan = self.next_plan(post)
-                if plan.slot != self.queue.get('dispatchSlot') or daily_used(self.store.posts, datetime.now(timezone.utc).astimezone(VIETNAM).date()) >= DAILY_LIMIT:
+                if plan.slot != self.queue.get('dispatchSlot') or daily_used(self.store.posts, datetime.now(timezone.utc).astimezone(VIETNAM).date()) >= daily_limit(post):
                     self.park(post, plan)
                     self.store.save()
                     return
@@ -163,7 +166,7 @@ class Service:
                         self.park(post, plan)
                         self.store.save()
                     else:
-                        self.queue.update(nextAt=plan.when.isoformat(), message="Đang nghỉ 3 phút trước nhóm tiếp theo.")
+                        self.queue.update(nextAt=plan.when.isoformat(), message='Đang chờ nhóm/đợt tiếp theo theo thời gian bạn đặt.')
 
     async def check_approval(self, post_id, url, automatic=False):
         async with self.lock:
@@ -202,14 +205,34 @@ class Service:
         # An interrupted/uncertain attempt is never retried automatically.
         if post.get('deletedAt') or target.get('facebookApproval') != 'approved':
             return
-        link = target.get('facebookPostUrl')
-        if not link:
-            target['engagementNote'] = 'Chờ xác định link/mã bài chính xác trước khi thích và bình luận.'
-            self.store.save()
+        if target.get('approvalCheckStatus') != 'approved' or target.get('facebookApprovalSource') != 'mcp_observation':
             return
+        link = target.get('facebookPostUrl')
         if target.get('engagementStatus') in {'started', 'done', 'uncertain'}:
             return
-        if any(t is not target and t.get('facebookPostUrl') == link and t.get('engagementStatus') in {'started', 'done', 'uncertain'}
+        if not link:
+            target.update(engagementStatus='resolving', engagementNote='Đang tự lấy link của đúng bài trong mục Đã đăng.')
+            self.store.save()
+            try:
+                result = await self.browser.call('resolvePostLink', groupUrl=target['url'], caption=post['caption'], verifiedPosted=True)
+                data = (result or {}).get('data') or {}
+                link = canonical_post_url(data.get('postUrl'), target['url'])
+                if data.get('status') != 'resolved' or not link:
+                    raise ValueError(data.get('reason') or 'Chưa lấy được link bài hợp lệ. Chờ lượt quét tiếp theo.')
+                target.update(facebookPostUrl=link, facebookPostId=link.rstrip('/').split('/')[-1], engagementStatus='waiting')
+                # Persist the exact destination before any like/comment command.
+                self.store.save()
+            except Exception as error:
+                target.update(engagementStatus='waiting', engagementNote=f'Đang chờ tự lấy link bài: {error}')
+                self.store.save()
+                return
+        link = canonical_post_url(link, target['url'])
+        if not link:
+            target.update(engagementStatus='waiting', engagementNote='Link đã lưu không thuộc đúng bài trong nhóm; chưa bình luận.')
+            self.store.save()
+            return
+        target.update(facebookPostUrl=link, facebookPostId=link.rstrip('/').split('/')[-1])
+        if any(t is not target and ((link and t.get('facebookPostUrl') == link) or (t['url']==target['url'] and p.get('caption')==post['caption'])) and t.get('engagementStatus') in {'started', 'done', 'uncertain'}
                for p in self.store.posts for t in p['targets']):
             target.update(engagementStatus='done', engagementNote='Link bài này đã có lượt tương tác; không lặp lại.')
             self.store.save()
@@ -217,8 +240,12 @@ class Service:
         target.update(engagementStatus='started', engagementAttemptedAt=now_iso(), engagementNote='Đang xác minh đúng bài để thích và bình luận.')
         self.store.save()
         try:
-            result = await self.browser.call('engagePost', groupUrl=target['url'], postUrl=link, caption=post['caption'], attemptedAt=target.get('attemptedAt'))
+            result = await self.browser.call('engagePost', groupUrl=target['url'], postUrl=link, caption=post['caption'], attemptedAt=target.get('attemptedAt'), verifiedPosted=True)
             data = (result or {}).get('data') or {}
+            if data.get('status') == 'blocked':
+                target.update(engagementStatus='waiting', engagementNote=data.get('reason') or 'Chưa mở được đúng bài để tương tác. Chờ lượt quét tiếp theo.')
+                self.store.save()
+                return
             if data.get('status') != 'done':
                 raise ValueError('Chưa xác nhận xong thao tác thích/bình luận.')
             target.update(engagementStatus='done', engagementCompletedAt=now_iso(), engagementNote='Đã thích và đã có bình luận: Quan tâm đến vị trí thì ib mình nhé')
@@ -237,7 +264,7 @@ class Service:
             now = datetime.now(timezone.utc)
             candidates = [(p, t) for p in self.store.posts for t in p['targets']
                           if t['status'] in {'submitted', 'uncertain'}
-                          and (not t.get('approvalCheckedAt') or (now-parse_time(t['approvalCheckedAt'])).total_seconds() >= 900)]
+                          and (not t.get('approvalCheckedAt') or (now-parse_time(t['approvalCheckedAt'])).total_seconds() >= 600)]
             candidates.sort(key=lambda pair:pair[1].get('approvalCheckedAt') or '')
         if candidates:
             post, target = candidates[0]

@@ -22,6 +22,23 @@ def post(count):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_custom_batch_interval_pause_and_daily_limit(self):
+        p=post(5);p.update(scheduleMode='batch',batchSize=2,batchPauseMinutes=20,intervalMinutes=1,dailyLimit=50)
+        t=instant('2027-01-01T08:00:00+07:00')
+        self.assertEqual(plan_next([p],p,t).when,t)
+        p['targets'][0].update(attemptedAt=t.isoformat(),submittedAt=t.isoformat())
+        self.assertEqual(plan_next([p],p,t).when,t+timedelta(minutes=1))
+        p['targets'][1].update(attemptedAt=(t+timedelta(minutes=1)).isoformat(),submittedAt=(t+timedelta(minutes=1)).isoformat())
+        self.assertEqual(plan_next([p],p,t).when,t+timedelta(minutes=21))
+        p.update(scheduleMode='once')
+        self.assertEqual(plan_next([p],p,t).when,t+timedelta(minutes=2))
+        self.assertEqual(posting_mode(p),'once')
+
+    def test_custom_settings_are_included_in_approval_revision(self):
+        p=post(4);p.update(scheduleMode='batch',batchSize=2,intervalMinutes=5,dailyLimit=50)
+        before=revision(p);p['batchSize']=3
+        self.assertNotEqual(before,revision(p))
+
     def test_mode_threshold_and_next_slot_in_vietnam(self):
         self.assertEqual(posting_mode(post(3)),'once')
         self.assertEqual(posting_mode(post(4)),'automatic')
@@ -54,6 +71,31 @@ class PolicyTests(unittest.TestCase):
 
 
 class TimetableTests(unittest.IsolatedAsyncioTestCase):
+    async def test_batch_queue_uses_configured_interval_pause_and_preserves_settings_on_restart(self):
+        class Browser:
+            async def call(self,*args,**kwargs):return None
+        clock=[instant('2027-01-01T08:00:00+07:00')]
+        class Clock(datetime):
+            @classmethod
+            def now(cls,tz=None):return clock[0].astimezone(tz or timezone.utc)
+        with tempfile.TemporaryDirectory() as folder:
+            store=Store(folder)
+            try:
+                p=post(5);p.update(scheduleMode='batch',batchSize=2,batchPauseMinutes=45,intervalMinutes=1,dailyLimit=50)
+                p['approvedRevision']=revision(p);store.posts.append(p)
+                service=Service(store,Browser())
+                self.assertEqual(p['intervalMinutes'],1)
+                with patch('backend.service.datetime',Clock):
+                    service.start_post(p)
+                    await service.tick()
+                    self.assertEqual(instant(service.queue['nextAt']),clock[0]+timedelta(minutes=1))
+                    clock[0]=instant(service.queue['nextAt']);await service.tick()
+                    self.assertEqual(p['status'],'scheduled')
+                    self.assertEqual(instant(p['scheduledAt']),clock[0]+timedelta(minutes=45))
+                    clock[0]=instant(p['scheduledAt']);await service.tick()
+                    self.assertEqual(sum(t['status']=='submitted' for t in p['targets']),3)
+            finally:store.close()
+
     async def test_thirteen_groups_span_three_sessions_and_continue_next_day(self):
         class Browser:
             def __init__(self):self.calls=[]

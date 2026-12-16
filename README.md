@@ -72,7 +72,7 @@ npm ở thư mục gốc cài Playwright MCP dùng cho backend; npm ở frontend
 ## Tính năng
 
 1. Bài viết: trạng thái Tất cả, Ý tưởng, Bản nháp, Chờ duyệt, Đã duyệt, Đã lên lịch, Đã đăng. Tìm theo vị trí hoặc nội dung.
-2. Tạo bài mới: nhập nguyên văn nội dung và chọn nhóm. Từ 1–3 nhóm dùng Đăng 1 lần; từ 4 nhóm dùng Rải tự động. Cả hai nghỉ 3 phút từ lúc lần gửi trước hoàn tất. Link nhóm trùng được gộp.
+2. Tạo bài mới: nhập nguyên văn nội dung, chọn nhóm và cấu hình đăng. Có thể giữ chế độ mặc định theo số nhóm, đăng toàn bộ danh sách lần lượt hoặc chia đợt. Tự đặt khoảng nghỉ, số nhóm mỗi đợt và hạn mức ngày. Link nhóm trùng được gộp.
 3. Duyệt: gửi chờ duyệt, kiểm tra nội dung/danh sách/nội quy, đánh dấu xác nhận rồi duyệt. Sửa nội dung hoặc nhóm sẽ hủy duyệt và lịch cũ.
 4. Lịch đăng: lịch tháng, tháng trước/sau, về hôm nay; bấm sự kiện xem bài. Ngày giờ hiển thị theo Việt Nam GMT+7. Lịch lưu bằng UTC trong SQLite.
 5. Lên lịch: sau khi duyệt, chọn ngày giờ tương lai và xác nhận cho phép tự đăng bản đã duyệt. Có thể đổi hoặc hủy lịch.
@@ -145,9 +145,10 @@ Sau cập nhật bridge, dừng backend bằng Ctrl+C rồi chạy lại lệnh 
 
 ## Lịch đăng theo số nhóm
 
-- 1–3 nhóm: Đăng 1 lần, gửi lần lượt, nghỉ 3 phút giữa các nhóm.
-- Từ 4 nhóm: Rải tự động ở các khung 11:45, 17:30, 20:30 theo giờ Việt Nam. Mỗi khung tối đa 4 lượt, nghỉ cố định 3 phút, trong phiên 30 phút kể từ giờ bắt đầu khung. Nếu lỡ phiên thì chờ khung tiếp theo, không chạy bù hàng loạt.
-- Giới hạn chung tối đa 12 lượt gửi/ngày cho một phiên Facebook, áp dụng trên tất cả bài. Lịch sử bài đã xóa và lần gửi chưa rõ kết quả vẫn tính vào giới hạn; tạo bài mới không làm mới hạn mức.
+- Chế độ mặc định: 1–3 nhóm gửi lần lượt; từ 4 nhóm dùng khung 11:45, 17:30, 20:30 theo giờ Việt Nam, tối đa 4 lượt/khung trong phiên 30 phút. Nếu lỡ phiên thì chờ khung tiếp theo.
+- Đăng toàn bộ danh sách lần lượt: bắt đầu ở giờ bạn cho phép/lên lịch, không phụ thuộc các khung cố định. Mỗi bài tối đa 100 nhóm, gửi lần lượt với khoảng nghỉ bạn đặt.
+- Chia đợt: tự đặt số nhóm/đợt (1–100) và thời gian nghỉ giữa các đợt (1–10080 phút). Ví dụ 4 nhóm/đợt, cách 2 phút/nhóm và nghỉ 30 phút sau mỗi đợt. Khoảng nghỉ giữa hai đợt tối thiểu bằng khoảng cách giữa nhóm.
+- Khoảng cách nhóm đặt từ 1–1440 phút, mặc định 3. Hạn mức ngày đặt từ 1–100, mặc định 12. Khi xét ngưỡng của bài đang chạy, số đã dùng tính tổng lượt gửi của tất cả bài trong ngày Việt Nam, kể cả lịch sử đã xóa/lần gửi chưa rõ; tạo bài mới không xóa số đã dùng. Đây là hạn mức ứng dụng, không phải hạn mức Facebook cho phép.
 - Hết lượt trong khung hoặc trong ngày: phần còn lại tự chuyển sang khung/ngày tiếp theo sau khi bạn đã xác nhận cho phép chạy. Ví dụ danh sách 13 nhóm từ trước 11:45: tối đa 4 lượt ở mỗi khung hôm nay, nhóm thứ 13 ở khung tiếp theo của ngày mai.
 - Khi lên lịch từ 4 nhóm, ngày/giờ bạn nhập là thời điểm bắt đầu sớm nhất; hệ thống lưu khung phù hợp tiếp theo. Bạn có thể hủy lịch trên chi tiết bài.
 - Vẫn cần duyệt và cho phép chạy. Khi gặp lỗi hoặc thông báo hạn chế thì dừng, không tự thử lại. Máy chủ cần hoạt động khi đến lịch.
@@ -157,7 +158,7 @@ Kiểm tra bao gồm chuyển chế độ 3/4 nhóm, múi giờ, khoảng nghỉ
 
 ## MCP tự kiểm tra bài được duyệt trong nhóm
 
-Sau mỗi lần gửi, ứng dụng thử lấy link và trạng thái bài qua giao diện Facebook. Khi phiên MCP đang mở và hàng chờ nghỉ, backend kiểm tra lại từng bài chưa xác nhận, tối đa một lượt mỗi bài trong 15 phút. Không tự mở lại trình duyệt đã đóng. Có nút Kiểm tra bằng MCP ở chi tiết bài và mục Nhóm đã lưu, kể cả lịch sử bài đã xóa khỏi danh sách.
+Sau mỗi lần gửi, ứng dụng thử lấy link và trạng thái bài qua giao diện Facebook. Khi phiên MCP đang mở và hàng chờ nghỉ, backend kiểm tra lại mỗi bài sau ít nhất 10 phút kể từ lần kiểm tra gần nhất, gồm cả bài đã đăng để phát hiện nếu bị gỡ. Không tự mở lại trình duyệt đã đóng. Có nút Kiểm tra bằng MCP ở chi tiết bài và mục Nhóm đã lưu, kể cả lịch sử bài đã xóa khỏi danh sách.
 
 Chỉ tự mở khóa khi nhìn thấy bài khớp toàn bộ nội dung, tài khoản tác giả, thời điểm gửi, link bài trong đúng nhóm và chức năng thảo luận, không có nhãn chờ duyệt trên bài. Nếu có link đã lưu thì mã bài phải khớp. Lần kiểm tra không đọc được thời điểm máy hiểu được, nội dung bị rút gọn, bài chưa tải, hết phiên đăng nhập, bài bị từ chối/xóa hoặc Facebook thay đổi DOM đều cho kết quả chưa xác định và giữ nguyên khóa. Không coi việc bài biến mất khỏi hàng chờ là bằng chứng đã duyệt.
 
@@ -177,6 +178,18 @@ Mỗi lượt kiểm tra đọc cả my_pending_content, my_posted_content, my_d
 
 ### Tự thích và bình luận sau xác minh
 
-Khi xác minh bài đã đăng, ứng dụng chỉ thích và bình luận nếu có link/mã bài cụ thể trong đúng nhóm. Nội dung cố định: “Quan tâm đến vị trí thì ib mình nhé”. Worker mở đúng permalink và đối chiếu lại tác giả, toàn bộ nội dung và thời điểm gửi trước thao tác. Chưa đủ bằng chứng thì dừng, không tương tác bài khác. Không tương tác bài đang chờ, bị từ chối, đã gỡ hoặc bài đã xóa local.
+Sau kết quả quét Đã đăng, ứng dụng tự lấy và lưu permalink/mã bài trước khi thích và bình luận “Quan tâm đến vị trí thì ib mình nhé”. Chưa có link thì mở mục Đã đăng của đúng nhóm, tìm duy nhất đầy đủ nội dung, lấy link trong chính thẻ bài; khi cần thì bấm liên kết thời điểm đăng của đúng bài để mở permalink. Không lấy link của bài bên cạnh hoặc link bên trong nội dung. Link được lưu vào dữ liệu trước khi thao tác, rồi MCP mở đúng permalink để thích và bình luận. Không mở lại trang cá nhân hoặc quét lại bốn mục trong bước tương tác. Chưa lấy được link thì giữ trạng thái chờ và thử lại ở lượt quét tiếp theo. Không tương tác bài đang chờ, bị từ chối, đã gỡ hoặc bài đã xóa local.
 
-Lượt tương tác được ghi vào dữ liệu trước khi thao tác và không tự thử lại nếu bị ngắt hoặc chưa rõ kết quả. Nếu bài đã thích thì không bấm bỏ thích; nếu thấy bình luận cùng nội dung thì không gửi thêm. Chi tiết bài hiển thị ghi chú kết quả. Kiểm tra mô phỏng trong trình duyệt riêng đã chạy; chưa xác minh chức năng bằng thao tác trên Facebook thật. Khởi động lại backend và tải lại frontend để áp dụng. Kiểm tra bằng MCP giờ có thể thực hiện thích/bình luận sau khi xác minh thành công.
+Lượt tương tác được ghi vào dữ liệu trước khi thao tác và không tự thử lại nếu bị ngắt hoặc chưa rõ kết quả sau thao tác. Nếu bài đã thích thì không bấm bỏ thích; nếu thấy bình luận cùng nội dung thì không gửi thêm. Nếu chưa có ô nhập, bấm Bình luận trên đúng bài để mở. Chi tiết bài hiển thị ghi chú kết quả. Quét định kỳ vẫn theo dõi bốn trạng thái để phát hiện bài bị gỡ sau đó. Kiểm tra mô phỏng trong trình duyệt riêng đã chạy; chưa xác minh chức năng bằng thao tác trên Facebook thật. Khởi động lại backend và tải lại frontend để áp dụng.
+
+### Nhập và phân loại thư viện nhóm từ Excel
+
+Trong Nhóm đã lưu, chọn Nhập Excel, tải .xlsx, xem trước số nhóm/danh mục rồi Lưu danh sách nhóm. Đọc cột GROUP FACEBOOK hoặc Tên / Link, gồm hyperlink ẩn; chỉ nhận link nhóm trực tiếp, gộp URL trùng và bỏ qua link bài viết, ảnh hoặc link không hợp lệ. Không nhập sheet ứng viên hay diễn giải các ghi chú trong workbook thành lệnh đăng bài.
+
+Danh mục lấy từ cột TYPES / Danh mục nếu có; bổ sung Quận 9, Cơ khí, Thủ Đức khi tên nhóm có từ khóa rõ ràng. Nhóm không khớp để Chưa phân loại, không suy đoán các nhóm chung là phù hợp ngành nghề. Một nhóm có nhiều nhãn. Sửa nhãn ở Tên & danh mục. Bộ lọc có tại thư viện và phần chọn nhóm khi tạo bài; Chọn tất cả đang hiển thị chỉ chọn các nhóm trong bộ lọc, bỏ qua nhóm đang bị khóa. Đổi bộ lọc giữ các ô đã tích; dùng Bỏ chọn hết nếu muốn thay toàn bộ danh sách. Mỗi bài tối đa 100 nhóm.
+
+File tối đa 12 MB; không lưu workbook gốc lên server hoặc GitHub. Danh sách và danh mục nằm trong database local. Nếu có file JSON do người dùng yêu cầu chuẩn bị tại data/group-imports, backend nhập một lần khi khởi động; các lần khởi động tiếp theo giữ nguyên sửa đổi thủ công. Tên nhóm đã tự đặt được giữ khi nhập trùng. Nhập nhóm không tự tạo lịch hoặc đăng bài. Khởi động lại backend và Ctrl+F5 frontend để áp dụng bản cập nhật.
+
+### Tự gom các link đã lưu vào danh mục
+
+Vào Nhóm đã lưu, tích ô trước các nhóm cần gom (hoặc Chọn tất cả đang hiển thị), bấm Thêm vào danh mục, nhập tên như Quận 9 rồi Lưu vào danh mục. Có thể chọn danh mục đã có để thêm nhóm. Lựa chọn được giữ khi tìm kiếm, đổi bộ lọc và làm mới dữ liệu. Tên/link Facebook và các danh mục cũ được giữ nguyên; thao tác chỉ sắp xếp thư viện, không đăng bài. Khi tạo bài, lọc Quận 9 rồi chọn các nhóm bên trong. File Excel và dữ liệu local không đưa vào Git.

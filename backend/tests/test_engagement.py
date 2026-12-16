@@ -5,12 +5,40 @@ from backend.service import Service
 
 
 class EngagementTests(unittest.IsolatedAsyncioTestCase):
-    async def test_only_verified_link_is_acted_on_and_never_repeated_after_restart(self):
+    async def test_link_resolution_failure_waits_without_starting_comment_then_recovers(self):
+        class Browser:
+            ready=False
+            calls=[]
+            async def call(self,action,**kwargs):
+                self.calls.append(action)
+                if action=='resolvePostLink':
+                    return {'data':{'status':'resolved','postUrl':'https://www.facebook.com/groups/123/posts/45/'}} if self.ready else {'data':{'status':'blocked','reason':'No timestamp yet'}}
+                return {'data':{'status':'done'}}
+        with tempfile.TemporaryDirectory() as folder:
+            store=Store(folder)
+            try:
+                browser=Browser();service=Service(store,browser)
+                target={'url':'https://www.facebook.com/groups/123/','status':'submitted','facebookApproval':'approved','approvalCheckStatus':'approved','facebookApprovalSource':'mcp_observation'}
+                post={'id':'test','caption':'content','targets':[target]};store.posts.append(post)
+                await service.engage_approved(post,target)
+                self.assertEqual(target['engagementStatus'],'waiting')
+                self.assertNotIn('facebookPostUrl',target)
+                self.assertEqual(browser.calls,['resolvePostLink'])
+                browser.ready=True;await service.engage_approved(post,target)
+                self.assertEqual(browser.calls,['resolvePostLink','resolvePostLink','engagePost'])
+                self.assertEqual(target['facebookPostId'],'45')
+                self.assertEqual(target['engagementStatus'],'done')
+            finally:store.close()
+
+    async def test_posted_scan_is_used_directly_and_never_repeated_after_restart(self):
         class Browser:
             calls=0
             async def call(self, action, **kwargs):
                 self.calls+=1
                 self.request=kwargs
+                if action == 'resolvePostLink':
+                    return {'data':{'status':'resolved','postUrl':'https://www.facebook.com/groups/123/posts/45/'}}
+                self.assert_saved = store.db.execute('SELECT payload FROM posts WHERE id=?', ('test',)).fetchone()[0]
                 return {'data':{'status':'done'}}
         with tempfile.TemporaryDirectory() as folder:
             store=Store(folder)
@@ -19,16 +47,20 @@ class EngagementTests(unittest.IsolatedAsyncioTestCase):
                 target={'url':'https://www.facebook.com/groups/123/','status':'submitted'}
                 post={'id':'test','status':'published','caption':'content','groupUrls':[target['url']],'targets':[target]}
                 store.posts.append(post)
-                for status in ['pending','rejected','removed','approved']:
+                for status in ['pending','rejected','removed']:
                     target['facebookApproval']=status
                     await service.engage_approved(post,target)
                 self.assertEqual(browser.calls,0)
+                target.update(facebookApproval='approved',approvalCheckStatus='approved',facebookApprovalSource='mcp_observation')
+                await service.engage_approved(post,target)
+                self.assertEqual(browser.request['postUrl'],'https://www.facebook.com/groups/123/posts/45/')
+                self.assertIn('facebookPostUrl',browser.assert_saved)
+                self.assertTrue(browser.request['verifiedPosted'])
                 target['facebookPostUrl']='https://www.facebook.com/groups/123/posts/45/'
                 await service.engage_approved(post,target)
                 self.assertEqual(target['engagementStatus'],'done')
-                self.assertEqual(browser.request['postUrl'],target['facebookPostUrl'])
                 await Service(store,browser).engage_approved(post,target)
-                self.assertEqual(browser.calls,1)
+                self.assertEqual(browser.calls,2)
             finally:store.close()
 
     async def test_uncertain_attempt_and_deleted_posts_are_not_retried(self):
@@ -41,7 +73,7 @@ class EngagementTests(unittest.IsolatedAsyncioTestCase):
             store=Store(folder)
             try:
                 browser=Browser();service=Service(store,browser)
-                target={'url':'https://www.facebook.com/groups/123/','status':'submitted','facebookApproval':'approved','facebookPostUrl':'https://www.facebook.com/groups/123/posts/45/'}
+                target={'url':'https://www.facebook.com/groups/123/','status':'submitted','facebookApproval':'approved','approvalCheckStatus':'approved','facebookApprovalSource':'mcp_observation','facebookPostUrl':'https://www.facebook.com/groups/123/posts/45/'}
                 post={'id':'test','caption':'content','targets':[target]}
                 store.posts.append(post)
                 await service.engage_approved(post,target)

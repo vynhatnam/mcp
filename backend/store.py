@@ -1,9 +1,11 @@
 import copy
 import json
 import sqlite3
+import hashlib
 from uuid import uuid4
 from pathlib import Path
 from .domain import now_iso, groups
+from .group_import import categories
 
 
 class Store:
@@ -61,6 +63,17 @@ class Store:
             self.remember_groups(post.get('groupUrls', []))
         self.save()
 
+        # Local, user-requested imports can be staged while the backend is running.
+        # Apply each version once on the next user-initiated startup.
+        for source in sorted((self.folder / 'group-imports').glob('*.json')):
+            content = source.read_bytes()
+            key = 'group_import:' + hashlib.sha256(content).hexdigest()
+            if self.db.execute('SELECT 1 FROM metadata WHERE key=?', (key,)).fetchone():
+                continue
+            self.import_groups(json.loads(content)['entries'])
+            with self.db:
+                self.db.execute('INSERT INTO metadata VALUES (?,?)', (key, source.name))
+
     def save(self):
         with self.db:
             for post in self.posts:
@@ -73,6 +86,28 @@ class Store:
             if not any(g['url'] == url for g in self.groups):
                 slug = url.rstrip('/').split('/')[-1]
                 self.groups.insert(0, {'id': str(uuid4()), 'url': url, 'name': f'Nhóm {slug}', 'nameSource': 'link', 'active': True, 'createdAt': now_iso(), 'updatedAt': now_iso()})
+
+    def import_groups(self, entries):
+        normalized = []
+        for entry in entries:
+            urls = groups(entry['url'])
+            if len(urls) != 1: raise ValueError('Mỗi dòng cần một link nhóm.')
+            normalized.append({**entry, 'url': urls[0], 'categories': categories(entry.get('categories', []))})
+        index = {g['url']: g for g in self.groups}
+        created = 0
+        for entry in normalized:
+            group = index.get(entry['url'])
+            if group is None:
+                group = {'id': str(uuid4()), 'url': entry['url'], 'createdAt': now_iso(), 'nameSource': 'excel'}
+                self.groups.append(group)
+                index[group['url']] = group
+                created += 1
+            if group.get('nameSource') != 'manual':
+                group.update(name=str(entry['name'])[:200], nameSource='excel')
+            group.update(active=True, updatedAt=now_iso(), categories=categories(group.get('categories', []) + entry['categories']))
+            group['importSources'] = entry.get('sources', [])
+        self.save()
+        return {'created': created, 'updated': len(normalized)-created, 'total': len(normalized)}
 
     def find_group(self, id):
         for group in self.groups:

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { engagePost, interactionCode, FOLLOWUP_COMMENT } from '../engagement.mjs';
+import { resolvePostLink, canonicalPostUrl } from '../post-link.mjs';
 
 test('No write tool call without exact verified post identity',async()=>{
   const input={groupUrl:'https://www.facebook.com/groups/123/',postUrl:'https://www.facebook.com/groups/123/posts/45/',caption:'Content'};
@@ -10,9 +11,71 @@ test('No write tool call without exact verified post identity',async()=>{
     const data=args?.code?.includes('page.url()')?{url:'https://www.facebook.com/profile.php?id=1'}:{status:'unknown'};
     return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
   };
-  await assert.rejects(()=>engagePost(tool,{...input,postUrl:'https://www.facebook.com/groups/999/posts/45/'}));
+  await assert.rejects(()=>engagePost(tool,{...input,verifiedPosted:true,postUrl:'https://www.facebook.com/groups/999/posts/45/'}));
   await assert.rejects(()=>engagePost(tool,input));
   assert.equal(writes,0);
+});
+
+test('Canonical permalink parsing accepts post links only in the intended group',()=>{
+  const group='https://www.facebook.com/groups/123/';
+  for(const value of ['https://facebook.com/groups/123/permalink/45/?ref=x','https://www.facebook.com/groups/123/?multi_permalinks=45','https://www.facebook.com/permalink.php?story_fbid=45&id=123'])assert.equal(canonicalPostUrl(value,group),'https://www.facebook.com/groups/123/posts/45/');
+  for(const value of ['https://evil.test/groups/123/posts/45/','https://www.facebook.com/groups/999/posts/45/','https://www.facebook.com/groups/123/','javascript:alert(1)'])assert.equal(canonicalPostUrl(value,group),null);
+});
+
+test('Timestamp of the matching post can reveal permalink; absent links never trigger comments',async()=>{
+  const {chromium}=await import('playwright');
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const page=await browser.newPage();let timestamp=true;
+    await page.route('https://www.facebook.com/**',r=>r.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><main role="main"><section><h2>My post</h2>${timestamp?'<a href="https://www.facebook.com/groups/123/my_posted_content/#time" onclick="event.preventDefault();history.pushState({},\'\',\'/groups/123/posts/45/\')">21 phút</a>':''}<div dir="auto">Content</div></section><section><h2>Another post</h2><a href="https://www.facebook.com/groups/123/posts/99/">Time</a><div dir="auto">Different content</div></section></main>`}));
+    const tool=async(name,args)=>{
+      if(name==='browser_navigate'){await page.goto(args.url);return {content:[]};}
+      assert.ok(!args.code.includes('box.press')&&!args.code.includes('like.click'));
+      const data=await (0,eval)('('+args.code+')')(page);
+      return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
+    };
+    const input={groupUrl:'https://www.facebook.com/groups/123/',caption:'Content',verifiedPosted:true};
+    assert.equal((await resolvePostLink(tool,input)).postUrl,'https://www.facebook.com/groups/123/posts/45/');
+    timestamp=false;
+    assert.equal((await resolvePostLink(tool,input)).status,'blocked');
+    assert.equal((await engagePost(tool,input)).status,'blocked');
+  }finally{await browser.close();}
+});
+
+test('Resolves and opens exact permalink before commenting, without another moderation scan',async()=>{
+  const {chromium}=await import('playwright');
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const page=await browser.newPage();const visits=[];
+    const input={groupUrl:'https://www.facebook.com/groups/123/',caption:'Content',verifiedPosted:true};
+    await page.route('https://www.facebook.com/**',r=>r.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><main role="main"><section><h2>My post</h2><a href="https://www.facebook.com/groups/123/permalink/45/?ref=share">21 phút</a><div dir="auto">Content</div><button onclick="this.textContent='Bỏ thích'">Thích</button><input aria-label="Viết bình luận" onkeydown="if(event.key==='Enter'){const p=document.createElement('p');p.textContent=this.value;this.after(p);this.value=''}"></section></main>`}));
+    const tool=async(name,args)=>{
+      if(name==='browser_navigate'){visits.push(args.url);await page.goto(args.url);return {content:[]};}
+      assert.ok(!args.code.includes('inspectPage')&&!args.code.includes('time[datetime]'));
+      const data=await (0,eval)('('+args.code+')')(page);
+      return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
+    };
+    const resolved=await resolvePostLink(tool,input);
+    assert.equal(resolved.postUrl,'https://www.facebook.com/groups/123/posts/45/');
+    assert.equal(await page.getByText(FOLLOWUP_COMMENT,{exact:true}).count(),0);
+    assert.equal((await engagePost(tool,{...input,postUrl:resolved.postUrl})).status,'done');
+    assert.deepEqual(visits,['https://www.facebook.com/groups/123/my_posted_content/','https://www.facebook.com/groups/123/posts/45/']);
+    assert.equal(await page.getByText(FOLLOWUP_COMMENT,{exact:true}).count(),1);
+  }finally{await browser.close();}
+});
+
+test('Comment button reveals editor and aria-pressed Like is not toggled again',async()=>{
+  const {chromium}=await import('playwright');
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const page=await browser.newPage();
+    const input={groupUrl:'https://www.facebook.com/groups/123/',postUrl:'https://www.facebook.com/groups/123/posts/45/',caption:'Content'};
+    await page.route('https://www.facebook.com/**',r=>r.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><article role="article"><div data-ad-preview="message">Content</div><button aria-pressed="true" onclick="throw Error('must not unlike')">Thích</button><button onclick="const b=document.createElement('input');b.setAttribute('aria-label','Bình luận dưới tên Recruiter');b.onkeydown=e=>{if(e.key==='Enter'){const p=document.createElement('p');p.textContent=b.value;b.after(p);b.value=''}};this.after(b)">Bình luận</button></article>`}));
+    await page.goto(input.postUrl);
+    assert.equal((await (0,eval)('('+interactionCode(input)+')')(page)).status,'done');
+    assert.equal(await page.getByText(FOLLOWUP_COMMENT,{exact:true}).count(),1);
+    assert.equal(await page.getByRole('button',{name:'Thích',exact:true}).getAttribute('aria-pressed'),'true');
+  }finally{await browser.close();}
 });
 
 test('Local DOM: like own post once, comment exact text, skip existing comment and never unlike',async()=>{

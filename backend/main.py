@@ -15,6 +15,7 @@ from .browser import BrowserClient
 from .domain import approved, groups, now_iso, parse_time, revision, require_group_available
 from .service import Service
 from .store import Store
+from .group_import import read_group_xlsx, categories, folded
 from .posting_policy import DAILY_LIMIT, INTERVAL_MINUTES, SLOT_TIMES, VIETNAM, daily_used, plan_next, posting_mode
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +26,11 @@ class PostInput(BaseModel):
     positions: list[str] = Field(default_factory=list, max_length=50)
     caption: str = Field(default="", max_length=20000)
     groupUrls: str | list[str] = ""
-    intervalMinutes: int = Field(default=3, ge=2, le=1440)
+    intervalMinutes: int = Field(default=3, ge=1, le=1440)
+    scheduleMode: Literal['default', 'once', 'batch'] = 'default'
+    batchSize: int = Field(default=3, ge=1, le=100)
+    batchPauseMinutes: int = Field(default=30, ge=1, le=10080)
+    dailyLimit: int = Field(default=12, ge=1, le=100)
     status: Literal["idea", "draft", "pending_review"] = "draft"
 
 
@@ -45,14 +50,22 @@ class ResolveInput(BaseModel):
 class GroupInput(BaseModel):
     url: str = Field(max_length=2000)
     name: str = Field(default='', max_length=200)
+    categories: list[str] | str = Field(default_factory=list)
 
 
 class GroupUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    categories: list[str] | str | None = None
 
 
 class GroupImport(BaseModel):
     links: str | list[str]
+    categories: list[str] | str = Field(default_factory=list)
+
+
+class GroupCategoryInput(BaseModel):
+    groupIds: list[str] = Field(min_length=1, max_length=5000)
+    name: str = Field(min_length=1, max_length=80)
 
 
 class FacebookApprovalInput(Consent):
@@ -92,9 +105,10 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
             return JSONResponse({"error": "Host không hợp lệ."}, status_code=403)
         if request.headers.get("origin") and request.headers["origin"] not in origins:
             return JSONResponse({"error": "Nguồn yêu cầu không hợp lệ."}, status_code=403)
-        if request.method in {"POST", "PUT"} and not request.headers.get("content-type", "").startswith("application/json"):
+        excel_upload = request.url.path in {'/api/groups/excel/preview', '/api/groups/excel/import'}
+        if request.method in {"POST", "PUT"} and not request.headers.get("content-type", "").startswith('application/octet-stream' if excel_upload else 'application/json'):
             return JSONResponse({"error": "Cần gửi dữ liệu JSON."}, status_code=415)
-        if int(request.headers.get("content-length", "0")) > 150000:
+        if int(request.headers.get("content-length", "0")) > (12*1024*1024 if excel_upload else 150000):
             return JSONResponse({"error": "Dữ liệu quá lớn."}, status_code=413)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
@@ -127,8 +141,11 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
         urls = groups(data.groupUrls)
         if data.status == "pending_review" and (not data.caption.strip() or not urls):
             raise ValueError("Bài chờ duyệt cần nội dung và ít nhất một nhóm.")
-        return {"input": {"position": position, "positions": positions}, "caption": data.caption, "groupUrls": urls,
-                "intervalMinutes": INTERVAL_MINUTES, "postingMode": 'once' if len(urls) <= 3 else 'automatic', "status": data.status}
+        values = {"input": {"position": position, "positions": positions}, "caption": data.caption, "groupUrls": urls,
+                  "intervalMinutes": data.intervalMinutes, 'scheduleMode': data.scheduleMode, 'batchSize': data.batchSize,
+                  'batchPauseMinutes': data.batchPauseMinutes, 'dailyLimit': data.dailyLimit, "status": data.status}
+        values['postingMode'] = posting_mode(values)
+        return values
 
     @app.get("/api/health")
     async def health():
@@ -150,12 +167,15 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
         urls = groups(data.url)
         if len(urls) != 1:
             raise ValueError('Nhập một link nhóm hợp lệ.')
+        tags = categories(data.categories)
         async with svc().lock:
             svc().store.remember_groups(urls)
             group = next(g for g in svc().store.groups if g['url'] == urls[0])
             group.update(active=True, updatedAt=now_iso())
             if data.name.strip():
                 group.update(name=data.name.strip(), nameSource='manual')
+            if 'categories' in data.model_fields_set:
+                group['categories'] = tags
             svc().store.save()
             return {'group': copy.deepcopy(group)}
 
@@ -184,21 +204,60 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
         urls = groups(data.links)
         if not urls:
             raise ValueError('Nhập ít nhất một link nhóm.')
+        tags = categories(data.categories)
         async with svc().lock:
             svc().store.remember_groups(urls)
             for group in svc().store.groups:
                 if group['url'] in urls:
                     group.update(active=True, updatedAt=now_iso())
+                    group['categories'] = categories(group.get('categories', []) + tags)
             svc().store.save()
             return {'groups': copy.deepcopy([g for g in svc().store.groups if g['url'] in urls])}
+
+    @app.post('/api/groups/categories/assign')
+    async def assign_category(data: GroupCategoryInput):
+        name = data.name.strip()
+        if not name: raise ValueError('Nhập tên danh mục, ví dụ Quận 9.')
+        async with svc().lock:
+            selected = [svc().store.find_group(id) for id in dict.fromkeys(data.groupIds)]
+            if any(not group.get('active') for group in selected):
+                raise ValueError('Có nhóm đã bỏ lưu. Tải lại danh sách rồi chọn lại.')
+            name = next((tag for group in svc().store.groups for tag in group.get('categories', []) if folded(tag) == folded(name)), name)
+            updated_tags = [categories(group.get('categories', []) + [name]) for group in selected]
+            for group, tags in zip(selected, updated_tags):
+                group.update(categories=tags, updatedAt=now_iso())
+            svc().store.save()
+            return {'category': name, 'count': len(selected)}
+
+    async def excel_content(request):
+        content = bytearray()
+        async for chunk in request.stream():
+            content.extend(chunk)
+            if len(content) > 12*1024*1024:
+                raise ValueError('File Excel tối đa 12 MB.')
+        return await asyncio.to_thread(read_group_xlsx, bytes(content))
+
+    @app.post('/api/groups/excel/preview')
+    async def preview_excel(request: Request):
+        result = await excel_content(request)
+        return {**result, 'entries': result['entries'][:8], 'total': len(result['entries'])}
+
+    @app.post('/api/groups/excel/import')
+    async def import_excel(request: Request):
+        result = await excel_content(request)
+        async with svc().lock:
+            imported = svc().store.import_groups(result['entries'])
+        return {**imported, 'categories': result['categories'], 'skipped': result['skipped'], 'duplicates': result['duplicates']}
 
     @app.put('/api/groups/{id}')
     async def rename_group(id: str, data: GroupUpdate):
         if not data.name.strip():
             raise ValueError('Tên nhóm không được trống.')
+        tags = categories(data.categories) if data.categories is not None else None
         async with svc().lock:
             group = svc().store.find_group(id)
             group.update(name=data.name.strip(), nameSource='manual', updatedAt=now_iso())
+            if tags is not None: group['categories'] = tags
             svc().store.save()
             return {'group': copy.deepcopy(group)}
 
@@ -279,7 +338,9 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
             post = {"id": str(uuid4()), "input": copy.deepcopy(original["input"]), "caption": original["caption"],
                     "image": original.get("image"), "mode": "manual", "groupUrls": original["groupUrls"][:],
                     "targets": [{"url": url, "status": "pending"} for url in original["groupUrls"]], "status": "draft",
-                    "intervalMinutes": INTERVAL_MINUTES, 'postingMode': posting_mode(original), "createdAt": now_iso(), "updatedAt": now_iso(),
+                    "intervalMinutes": original.get('intervalMinutes', 3), 'postingMode': posting_mode(original),
+                    'scheduleMode': original.get('scheduleMode', 'default'), 'batchSize': original.get('batchSize', 3),
+                    'batchPauseMinutes': original.get('batchPauseMinutes', 30), 'dailyLimit': original.get('dailyLimit', 12), "createdAt": now_iso(), "updatedAt": now_iso(),
                     "approvedRevision": None, "scheduledAt": None}
             svc().store.posts.insert(0, post)
             svc().store.save()

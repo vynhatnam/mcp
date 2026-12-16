@@ -186,7 +186,7 @@ class AppTests(unittest.TestCase):
         from backend.posting_policy import VIETNAM
         urls=[f'https://www.facebook.com/groups/policy{i}/' for i in range(4)]
         post=self.create(groupUrls=urls,intervalMinutes=5)
-        self.assertEqual(post['intervalMinutes'],3)
+        self.assertEqual(post['intervalMinutes'],5)
         self.assertEqual(post['postingMode'],'automatic')
         self.approve(post)
         requested=(datetime.now(VIETNAM)+timedelta(days=1)).replace(hour=12,minute=0,second=0,microsecond=0)
@@ -198,6 +198,20 @@ class AppTests(unittest.TestCase):
         self.assertEqual(changed['postingMode'],'once')
         self.assertIsNone(changed['scheduledAt'])
         self.assertEqual(self.client.get('/api/state').json()['postingPolicy']['dailyLimit'],12)
+
+    def test_custom_posting_settings_save_clone_and_require_approval_again_after_edit(self):
+        settings={'scheduleMode':'batch','batchSize':4,'intervalMinutes':1,'batchPauseMinutes':45,'dailyLimit':50}
+        post=self.create(**settings)
+        for key,value in settings.items():self.assertEqual(post[key],value)
+        self.assertEqual(post['postingMode'],'batch')
+        self.approve(post)
+        clone=self.client.post(f"/api/posts/{post['id']}/clone",json={}).json()['post']
+        for key,value in settings.items():self.assertEqual(clone[key],value)
+        changed=self.client.put(f"/api/posts/{post['id']}",json={**self.data,**settings,'batchSize':5}).json()['post']
+        self.assertIsNone(changed['approvedRevision'])
+        self.assertEqual(self.client.post(f"/api/posts/{post['id']}/start",json={'confirmed':True}).status_code,400)
+        for bad in [{'batchSize':0},{'intervalMinutes':0},{'dailyLimit':101},{'scheduleMode':'parallel'}]:
+            self.assertEqual(self.client.post('/api/posts',json={**self.data,**settings,**bad}).status_code,422)
 
     def test_schedule_edit_cancels_schedule_and_approval(self):
         post = self.approve(self.create())
@@ -229,7 +243,7 @@ class AppTests(unittest.TestCase):
     def test_invalid_links_interval_origin_and_validation(self):
         for value in ['https://facebook.com.evil.test/groups/1/', 'https://example.com/', 'http://facebook.com/groups/1/', 'https://facebook.com/groups/1/posts/2']:
             self.assertEqual(self.client.post('/api/posts',json={**self.data,'groupUrls':value}).status_code,400)
-        for value in [0,1,1441]:
+        for value in [0,-1,1441]:
             self.assertEqual(self.client.post('/api/posts',json={**self.data,'intervalMinutes':value}).status_code,422)
         self.assertEqual(self.client.get('/api/state',headers={'origin':'https://evil.example'}).status_code,403)
         self.assertEqual(self.client.post('/api/posts',content='{}',headers={'content-type':'text/plain'}).status_code,415)

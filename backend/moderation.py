@@ -4,6 +4,16 @@ from urllib.parse import urlparse
 from .domain import now_iso
 
 
+def canonical_post_url(link, group_url):
+    if not isinstance(link, str): return None
+    url = urlparse(link)
+    group = urlparse(group_url).path.strip('/').split('/')[-1]
+    match = re.fullmatch(r'/groups/' + re.escape(group) + r'/(?:posts|permalink)/(\d+)/?', url.path)
+    if url.scheme == 'https' and url.netloc in {'facebook.com', 'www.facebook.com', 'm.facebook.com'} and match:
+        return f'https://www.facebook.com/groups/{group}/posts/{match[1]}/'
+    return None
+
+
 def apply_observation(target, result):
     status = result.get('status', 'unknown')
     target['approvalCheckedAt'] = now_iso()

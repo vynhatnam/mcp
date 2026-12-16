@@ -4,6 +4,7 @@ import { prepareCode, publishCode } from './facebook.mjs';
 import { resultData } from './moderation.mjs';
 import { checkApproval } from './check-approval.mjs';
 import { engagePost } from './engagement.mjs';
+import { resolvePostLink } from './post-link.mjs';
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const { browserTool, closeBrowser } = createMcpClient({ headless: process.argv.includes('--headless'), isolated: process.argv.includes('--isolated') });
 for (const signal of ['SIGTERM','SIGINT']) process.on(signal, () => { closeBrowser(); process.exit(0); });
@@ -52,6 +53,9 @@ for await (const line of input) {
     }
     else if (request.action === 'checkApproval') {
       data=await checkApproval(browserTool,{caption:request.caption,groupUrl:request.url,attemptedAt:request.attemptedAt,postUrl:request.postUrl});
+    }
+    else if (request.action === 'resolvePostLink') {
+      data=await resolvePostLink(browserTool,request);
     }
     else if (request.action === 'engagePost') {
       data=await engagePost(browserTool,request);

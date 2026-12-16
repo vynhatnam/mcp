@@ -42,6 +42,8 @@ def groups(value):
 
 def revision(post):
     payload = [post["caption"], post.get("image"), post["groupUrls"]]
+    if 'scheduleMode' in post:
+        payload.append([post['scheduleMode'], post.get('intervalMinutes', 3), post.get('batchSize', 3), post.get('batchPauseMinutes', 30), post.get('dailyLimit', 12)])
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 

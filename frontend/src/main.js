@@ -125,11 +125,11 @@ function openDetail(id){
     const target=p.targets[index];
     if(['submitted','uncertain'].includes(target.status)){
       if(target.facebookPostUrl)row.insertAdjacentHTML('beforeend',`<p><a href="${esc(target.facebookPostUrl)}" target="_blank" rel="noopener noreferrer">Mở đúng bài Facebook ↗</a></p>`);
-      if(target.facebookApproval!=='approved')row.insertAdjacentHTML('beforeend',`<p>${esc(target.approvalCheckNote||'Tự kiểm tra mỗi 15 phút khi trình duyệt đang mở và hàng chờ nghỉ.')}</p><button class="btn small outline" data-check-fb-approval="${esc(target.url)}" ${running?'disabled':''}>Kiểm tra bằng MCP</button>`);
+      row.insertAdjacentHTML('beforeend',`<p>${esc(target.approvalCheckNote||'Tự kiểm tra mỗi 15 phút khi trình duyệt đang mở và hàng chờ nghỉ.')}</p><button class="btn small outline" data-check-fb-approval="${esc(target.url)}" ${running?'disabled':''}>Kiểm tra bằng MCP</button>`);
     }
     if(target.status==='submitted'){
-      row.querySelector('span').textContent=target.facebookApproval==='approved'?'Đã được duyệt trong nhóm':target.facebookApproval==='rejected'?'Bị nhóm từ chối':'Đã gửi · Chờ xác nhận duyệt';
-      if(target.facebookApproval==='rejected')row.insertAdjacentHTML('beforeend','<p>Bài đã bị từ chối. Nhóm tiếp tục khóa; ứng dụng không tự gửi lại bài.</p>');
+      row.querySelector('span').textContent=({approved:'Đã đăng thành công',pending:target.approvalCheckStatus==='pending'?'Đang chờ nhóm duyệt':'Đã gửi · Chưa xác minh',rejected:'Bị nhóm từ chối',removed:'Đã gỡ'})[target.facebookApproval]||'Đã gửi · Chưa xác minh';
+      if(['rejected','removed'].includes(target.facebookApproval))row.insertAdjacentHTML('beforeend','<p>Bài bị từ chối hoặc đã gỡ. Nhóm tiếp tục khóa; ứng dụng không tự gửi lại bài.</p>');
       else if(target.facebookApproval!=='approved')row.insertAdjacentHTML('beforeend',`<p>Nhóm đang khóa nhận bài mới cho đến khi bài này được duyệt trên Facebook.</p><button class="btn small outline" data-confirm-fb-approval="${esc(target.url)}">Tôi xác nhận bài đã được nhóm duyệt</button>`);
     }
   });

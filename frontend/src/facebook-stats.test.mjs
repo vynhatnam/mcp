@@ -22,3 +22,8 @@ test('Rejected posts have their own statistic instead of unverified or send erro
   const rows=facebookRows([{targets:[{status:'submitted',facebookApproval:'rejected',approvalCheckStatus:'rejected'},{status:'submitted'},{status:'uncertain',facebookApproval:'rejected'}]}]);
   assert.deepEqual(rows.map(row=>row.state),['rejected','unverified','rejected']);
 });
+
+test('Each of the four Facebook categories has a separate statistic',()=>{
+  const rows=facebookRows([{targets:['pending','approved','rejected','removed'].map(status=>({status:'submitted',facebookApproval:status,approvalCheckStatus:status}))}]);
+  assert.deepEqual(rows.map(row=>row.state),['awaiting','approved','rejected','removed']);
+});

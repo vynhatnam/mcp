@@ -18,17 +18,18 @@ export async function checkApproval(browserTool, input) {
     }`});
     return resultData(await browserTool('browser_run_code',{code:inspectCode({...input,authorUrl:own.url,ownContent})}));
   };
-  await browserTool('browser_navigate',{url:input.postUrl||input.groupUrl});
-  const first=await inspect();
-  if(first.status!=='unknown'||/đăng nhập|xác minh Facebook/i.test(first.reason||''))return first;
   try {
-    for(const route of ['my_pending_content/','my_declined_content/']){
+    const found=[];
+    for(const route of ['my_pending_content/','my_posted_content/','my_declined_content/','my_removed_content/']){
       const url=new URL(route,input.groupUrl.endsWith('/')?input.groupUrl:input.groupUrl+'/').href;
       await browserTool('browser_navigate',{url});
       const observation=await inspect(true);
-      if(observation.status!=='unknown'||/đăng nhập|xác minh Facebook/i.test(observation.reason||''))return observation;
+      if(/đăng nhập|xác minh Facebook/i.test(observation.reason||''))return {status:'unknown',reason:observation.reason};
+      if(observation.status!=='unknown')found.push(observation);
     }
-    return {status:'unknown',reason:'Chưa tìm thấy đầy đủ đúng bài trong mục Đang chờ hoặc Bị từ chối. Nhóm vẫn giữ khóa.'};
+    if(found.length===1)return found[0];
+    if(found.length>1)return {status:'unknown',reason:'Có bài trùng nội dung ở nhiều mục trạng thái Facebook; chưa xác định được đúng bài. Không đổi trạng thái đã xác minh.'};
+    return {status:'unknown',reason:'Đã kiểm tra cả 4 mục Đang chờ, Đã đăng, Bị từ chối, Đã gỡ nhưng chưa nhận diện đủ nội dung đúng bài. Không suy đoán trạng thái.'};
   } catch(error) {
     return {status:'unknown',reason:`Chưa đọc được mục trạng thái bài: ${error.message}. Nhóm vẫn giữ khóa.`};
   }

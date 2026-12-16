@@ -2,9 +2,10 @@ import { dateLabel } from './calendar.js';
 
 export const facebookStates = {
   all: 'Tất cả',
-  approved: 'Đã được nhóm duyệt',
+  approved: 'Đã đăng thành công',
   awaiting: 'Đang chờ nhóm duyệt',
   rejected: 'Bị nhóm từ chối',
+  removed: 'Đã gỡ',
   unverified: 'Đã gửi · Chưa xác minh duyệt',
   uncertain: 'Chưa rõ kết quả gửi',
   failed: 'Gửi lỗi',
@@ -13,7 +14,7 @@ export const facebookStates = {
 };
 
 export function facebookState(target) {
-  if (['submitted','uncertain'].includes(target.status) && target.facebookApproval === 'rejected') return 'rejected';
+  if (['submitted','uncertain'].includes(target.status) && ['rejected','removed'].includes(target.facebookApproval)) return target.facebookApproval;
   if (target.status !== 'submitted') return ['uncertain','failed','submitting'].includes(target.status) ? target.status : 'pending';
   if (target.facebookApproval === 'approved') return 'approved';
   // 'pending' is also used provisionally after sending. Only an observation proves it is pending moderation.

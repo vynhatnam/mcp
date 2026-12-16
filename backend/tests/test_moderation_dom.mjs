@@ -46,17 +46,17 @@ test('Own view never approves and does not infer pending for truncated, duplicat
   for(const option of [{text:'Tuyển kỹ sư…'},{count:2},{pending:false,tab:false}])assert.equal((await ownView(option)).status,'unknown');
   assert.notEqual((await ownView({group:'999'})).status,'pending');
 });
-test('Read workflow visits own content only after a public observation is inconclusive',async()=>{
+test('Read workflow visits all four categories even after finding pending content',async()=>{
   const visits=[];let reads=0;
   const tool=async(name,args)=>{
     if(name==='browser_navigate'){visits.push(args.url);return {content:[]};}
     let data;
     if(args.code.includes('({ url: page.url() })'))data={url:input.authorUrl};
-    else if(args.code.includes('await page.evaluate'))data=++reads===1?{status:'unknown'}:{status:'pending',evidence:'own_content_pending',groupUrl:input.groupUrl};
+    else if(args.code.includes('await page.evaluate'))data=++reads===1?{status:'pending',evidence:'own_content_pending',groupUrl:input.groupUrl}:{status:'unknown'};
     else data='Read-only expansion';
     return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
   };
-  const result=await checkApproval(tool,input);assert.equal(result.status,'pending');assert.deepEqual(visits,['https://www.facebook.com/me',input.groupUrl,input.groupUrl+'my_pending_content/']);
+  const result=await checkApproval(tool,input);assert.equal(result.status,'pending');assert.deepEqual(visits,['https://www.facebook.com/me',...['pending','posted','declined','removed'].map(s=>input.groupUrl+'my_'+s+'_content/')]);
 });
 
 test('Read workflow checks declined content when pending view has no matching post',async()=>{
@@ -67,7 +67,17 @@ test('Read workflow checks declined content when pending view has no matching po
     return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
   };
   assert.equal((await checkApproval(tool,input)).status,'rejected');
-  assert.equal(visits.at(-1),input.groupUrl+'my_declined_content/');
+  assert.equal(visits.at(-1),input.groupUrl+'my_removed_content/');
+});
+
+test('Matching content across categories is ambiguous rather than approved',async()=>{
+  let reads=0;
+  const tool=async(name,args)=>{
+    if(name==='browser_navigate')return {content:[]};
+    const data=args.code.includes('({ url: page.url() })')?{url:input.authorUrl}:args.code.includes('await page.evaluate')?(++reads<=2?{status:reads===1?'pending':'approved'}:{status:'unknown'}):'expanded';
+    return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
+  };
+  assert.equal((await checkApproval(tool,input)).status,'unknown');
 });
 
 test('Real DOM: category routes match full emoji caption without article roles, but never navigation counts, duplicates or truncation',async()=>{
@@ -88,6 +98,7 @@ test('Real DOM: category routes match full emoji caption without article roles, 
     assert.equal((await inspect('my_declined_content?orderby=NEWEST_FIRST',message)).status,'rejected');
     assert.equal((await inspect('my_pending_content/',message)).status,'pending');
     for(const html of ['',message+message,'<div dir="auto">🚀 Tuyển kỹ sư…</div>'])assert.equal((await inspect('my_declined_content/',html)).status,'unknown');
-    assert.equal((await inspect('my_posted_content/',message)).status,'unknown');
+    assert.equal((await inspect('my_posted_content/',message)).status,'approved');
+    assert.equal((await inspect('my_removed_content/',message)).status,'removed');
   } finally {await browser.close();}
 });

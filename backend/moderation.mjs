@@ -31,8 +31,9 @@ export function inspectPage(input) {
   const password=document.querySelector('input[name="pass"]');
   if ((password && visible(password)) || /\/login|\/checkpoint/.test(location.pathname)) return { status:'unknown', reason:'Cần đăng nhập hoặc xác minh Facebook.' };
   const groupId = new URL(input.groupUrl).pathname.split('/')[2];
+  if (!['www.facebook.com','facebook.com','m.facebook.com'].includes(new URL(location.href).hostname)) return {status:'unknown',reason:'Trang hiện tại không phải Facebook. Không cập nhật trạng thái.'};
   const own = identity(input.authorUrl);
-  const category = location.pathname.replace(/\/$/,'').match(new RegExp(`^/groups/${groupId}/my_(pending|declined)_content$`))?.[1];
+  const category = location.pathname.replace(/\/$/,'').match(new RegExp(`^/groups/${groupId}/my_(pending|posted|declined|removed)_content$`))?.[1];
   if (input.ownContent && category) {
     // These are the user's category-specific views, not the public group feed.
     // Match the entire expanded caption; navigation badges alone prove nothing.
@@ -40,9 +41,10 @@ export function inspectPage(input) {
       .filter(visible).filter(el => captionText(el) === normalize(input.caption));
     const unique = matches.filter(el => !matches.some(other => other !== el && el.contains(other)));
     if (unique.length === 1) {
-      const status = category === 'declined' ? 'rejected' : 'pending';
+      const status = {pending:'pending',posted:'approved',declined:'rejected',removed:'removed'}[category];
+      const labels = {pending:'Đang chờ',approved:'Đã đăng',rejected:'Bị từ chối',removed:'Đã gỡ'};
       return {status, evidence:`own_content_${status}`, groupUrl:input.groupUrl,
-        reason:status === 'rejected' ? 'Tìm thấy đầy đủ nội dung bài trong mục Bị từ chối của đúng nhóm. Giữ khóa nhóm, không tự gửi lại.' : 'Tìm thấy đầy đủ nội dung bài trong mục Đang chờ của đúng nhóm. Nhóm tiếp tục khóa.'};
+        reason:`Tìm thấy duy nhất toàn bộ nội dung bài trong mục ${labels[status]} của đúng nhóm.${status==='approved'?'':' Nhóm tiếp tục khóa, không tự gửi lại.'}`};
     }
     return {status:'unknown',reason:unique.length>1?'Có nhiều bài trùng nội dung, chưa xác định được đúng bài.':'Chưa tìm thấy toàn bộ nội dung bài trong mục trạng thái đang xem. Nhóm vẫn giữ khóa.'};
   }

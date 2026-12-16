@@ -7,6 +7,15 @@ from backend.service import Service
 
 
 class ModerationTests(unittest.TestCase):
+    def test_four_categories_and_transition_from_posted_to_removed(self):
+        target=self.target()
+        for status in ['pending','rejected','approved','removed']:
+            apply_observation(target,{'status':status,'evidence':'own_content_'+status,'groupUrl':target['url']})
+            self.assertEqual(target['facebookApproval'],status)
+            self.assertEqual(target['approvalCheckStatus'],status)
+            self.assertEqual(group_blocker([{'targets':[target]}],target['url']) is None,status=='approved')
+        self.assertNotIn('facebookApprovedAt',target)
+
     def target(self):
         return {'url':'https://www.facebook.com/groups/123/','status':'submitted','attemptedAt':now_iso(),'facebookApproval':'pending'}
 

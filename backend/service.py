@@ -174,6 +174,7 @@ class Service:
                 raise ValueError('Chỉ kiểm tra bài đã gửi hoặc chưa rõ kết quả gửi.')
             self.browser_busy = True
             request = dict(url=url, caption=post['caption'], attemptedAt=target.get('attemptedAt'), postUrl=target.get('facebookPostUrl'))
+            observation_started = now_iso()
         try:
             result = await self.browser.call('checkApproval', **request)
             observation = (result or {}).get('data') or {'status':'unknown', 'reason':'MCP chưa trả về bằng chứng trạng thái.'}
@@ -184,7 +185,7 @@ class Service:
                 self.browser_busy = False
         async with self.lock:
             # A concurrent user confirmation must not be reverted by a stale read.
-            if target.get('facebookApproval') != 'approved':
+            if not (target.get('facebookApprovalSource') == 'user_confirmation' and target.get('facebookApprovedAt', '') > observation_started):
                 apply_observation(target, observation)
             if not post.get('deletedAt') and all(t['status']=='submitted' for t in post['targets']):
                 post.update(status='published', publishedAt=post.get('publishedAt') or now_iso())
@@ -201,7 +202,7 @@ class Service:
                 return
             now = datetime.now(timezone.utc)
             candidates = [(p, t) for p in self.store.posts for t in p['targets']
-                          if t['status'] in {'submitted', 'uncertain'} and t.get('facebookApproval') != 'approved'
+                          if t['status'] in {'submitted', 'uncertain'}
                           and (not t.get('approvalCheckedAt') or (now-parse_time(t['approvalCheckedAt'])).total_seconds() >= 900)]
             candidates.sort(key=lambda pair:pair[1].get('approvalCheckedAt') or '')
         if candidates:

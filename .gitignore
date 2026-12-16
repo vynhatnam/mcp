@@ -1,0 +1,14 @@
+node_modules/
+.npm-cache/
+.env
+.env.*
+!.env.example
+.playwright-mcp/
+data/
+*.log
+backend/.venv/
+**/__pycache__/
+frontend/node_modules/
+frontend/dist/
+.pytest_cache/
+*.pyc

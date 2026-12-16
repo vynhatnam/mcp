@@ -1,0 +1,22 @@
+{
+  "name": "recruit-studio-local",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "npm --prefix frontend run dev",
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "test": "node scripts/test-backend.mjs",
+    "test:ui": "node scripts/ui-smoke.mjs",
+    "test:groups": "node scripts/groups-smoke.mjs",
+    "test:mcp": "node --test backend/tests/test_mcp_bridge.mjs backend/tests/test_moderation_dom.mjs",
+    "check:mcp": "node scripts/mcp-smoke.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@playwright/mcp": "^0.0.87"
+  }
+}

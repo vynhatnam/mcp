@@ -1,0 +1,220 @@
+import asyncio
+import copy
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from .domain import approved, duplicates, now_iso, parse_time, revision, require_group_available
+from .posting_policy import DAILY_LIMIT, INTERVAL_MINUTES, VIETNAM, daily_used, plan_next, posting_mode
+from .moderation import apply_observation
+
+
+class Service:
+    def __init__(self, store, browser):
+        self.store = store
+        self.browser = browser
+        self.lock = asyncio.Lock()
+        self.browser_busy = False
+        self.task = None
+        self.queue = {"postId": None, "running": False, "inFlight": False, "currentUrl": None,
+                      "nextAt": None, "message": "Chưa chạy hàng chờ."}
+        for post in store.posts:
+            post['intervalMinutes'] = INTERVAL_MINUTES
+            post['postingMode'] = posting_mode(post)
+            post.setdefault("scheduledAt", None)
+            for target in post["targets"]:
+                if target["status"] == "submitting":
+                    target["status"] = "uncertain"
+                    target["error"] = "Ứng dụng dừng giữa lần gửi. Kiểm tra cả bài chờ duyệt trước khi xác nhận."
+            if post["status"] == "scheduled" and parse_time(post["scheduledAt"]) <= datetime.now(timezone.utc):
+                post.update(status="approved", scheduledAt=None, scheduleRevision=None, dispatchSlot=None,
+                            note="Lịch đã qua khi máy chủ tắt. Bạn cần cho phép chạy lại.")
+        store.save()
+
+    def running_post(self, id):
+        return self.queue["postId"] == id and (self.queue["running"] or self.queue["inFlight"])
+
+    def editable(self, post):
+        if self.running_post(post["id"]) or any(t["status"] in {"submitting", "submitted", "uncertain"} for t in post["targets"]):
+            raise ValueError("Bài đã bắt đầu gửi hoặc đang chạy. Hãy nhân bản để tạo phiên bản mới.")
+
+    def stop(self, message):
+        self.queue.update(running=False, nextAt=None, message=message)
+
+    def next_allowed(self, post):
+        return self.next_plan(post).when
+
+    def next_plan(self, post, earliest=None):
+        return plan_next(self.store.posts, post, earliest or datetime.now(timezone.utc), self.queue.get('dispatchSlot'))
+
+    def park(self, post, plan):
+        post.update(status='scheduled', scheduledAt=plan.when.isoformat(), scheduleRevision=revision(post), dispatchSlot=plan.slot)
+        self.stop('Đang chờ khung đăng tiếp theo.' if posting_mode(post) == 'automatic' else 'Đã đủ lượt hôm nay, chờ ngày tiếp theo.')
+        self.queue.update(postId=post['id'], nextAt=plan.when.isoformat(), dispatchSlot=None)
+
+    def check_start(self, post):
+        approved(post)
+        if post.get("mode") == "demo":
+            raise ValueError("Bản mẫu cũ không dùng để đăng. Hãy tạo bài mới.")
+        if self.queue["running"] or self.queue["inFlight"] or self.browser_busy:
+            raise ValueError("Một hàng chờ hoặc thao tác trình duyệt khác đang chạy.")
+        if any(t["status"] == "uncertain" for t in post["targets"]):
+            raise ValueError("Có nhóm chưa rõ kết quả. Hãy kiểm tra và xác nhận trước.")
+        remaining = [t for t in post["targets"] if t["status"] in {"pending", "failed"}]
+        if not remaining:
+            raise ValueError("Không còn nhóm cần gửi.")
+        for target in remaining:
+            require_group_available(self.store.posts, target['url'])
+        if any(duplicates(self.store.posts, post, t["url"]) for t in remaining):
+            raise ValueError("Nội dung này đã gửi trong cùng nhóm trong 24 giờ hoặc chưa rõ kết quả. Đã chặn đăng trùng.")
+
+    def start_post(self, post):
+        self.check_start(post)
+        now = datetime.now(timezone.utc)
+        plan = plan_next(self.store.posts, post, now, post.get('dispatchSlot'))
+        if (plan.when - now).total_seconds() > 60 and (posting_mode(post) == 'automatic' or plan.when.astimezone(VIETNAM).date() != now.astimezone(VIETNAM).date()):
+            self.park(post, plan)
+            self.store.save()
+            return
+        post.update(status="approved", scheduledAt=None, scheduleRevision=None, note=None)
+        self.queue.update(postId=post["id"], running=True, inFlight=False, currentUrl=None,
+                          nextAt=plan.when.isoformat(), dispatchSlot=plan.slot, message="Đang chờ đến lượt gửi.")
+        self.store.save()
+
+    async def tick(self):
+        async with self.lock:
+            if self.browser_busy or self.queue["inFlight"]:
+                return
+            now = datetime.now(timezone.utc)
+            if not self.queue["running"]:
+                scheduled = sorted((p for p in self.store.posts if not p.get('deletedAt') and p["status"] == "scheduled" and parse_time(p["scheduledAt"]) <= now), key=lambda p: p["scheduledAt"])
+                if not scheduled:
+                    return
+                post = scheduled[0]
+                try:
+                    if post.get("scheduleRevision") != revision(post):
+                        raise ValueError("Bản đã lên lịch khác bản được duyệt.")
+                    self.start_post(post)
+                except ValueError as error:
+                    post.update(status="approved", scheduledAt=None, scheduleRevision=None, note=str(error))
+                    self.store.save()
+                    return
+                if not self.queue['running']:
+                    return
+            post = self.store.find(self.queue["postId"])
+            if now < parse_time(self.queue["nextAt"]):
+                return
+            target = next((t for t in post["targets"] if t["status"] in {"pending", "failed"}), None)
+            if not target:
+                self.stop("Đã xử lý hết danh sách nhóm.")
+                return
+            try:
+                approved(post)
+                require_group_available(self.store.posts, target['url'])
+                if duplicates(self.store.posts, post, target["url"]):
+                    raise ValueError("Đã chặn nội dung trùng tại nhóm nhận bài.")
+            except ValueError as error:
+                self.stop(str(error))
+                return
+            self.queue.update(inFlight=True, currentUrl=target["url"], nextAt=None, message="Đang chuẩn bị bài trong nhóm.")
+        await self.process(post, target)
+
+    async def process(self, post, target):
+        click_possible = False
+        try:
+            image = str(self.store.folder / post["image"]) if post.get("image") else None
+            await self.browser.call("prepare", post=copy.deepcopy(post), url=target["url"], imagePath=image)
+            async with self.lock:
+                if not self.queue["running"]:
+                    return
+                approved(post)
+                require_group_available(self.store.posts, target['url'])
+                plan = self.next_plan(post)
+                if plan.slot != self.queue.get('dispatchSlot') or daily_used(self.store.posts, datetime.now(timezone.utc).astimezone(VIETNAM).date()) >= DAILY_LIMIT:
+                    self.park(post, plan)
+                    self.store.save()
+                    return
+                target.update(status="submitting", attemptedAt=datetime.now(timezone.utc).isoformat(), error=None, dispatchSlot=self.queue.get('dispatchSlot'))
+                self.store.save()
+                click_possible = True
+                self.queue["message"] = "Đang gửi bản đã duyệt."
+            result = await self.browser.call("publish", post=copy.deepcopy(post), url=target["url"])
+            async with self.lock:
+                target.update(status="submitted", submittedAt=datetime.now(timezone.utc).isoformat(), facebookApproval='pending')
+                if isinstance(result, dict) and isinstance(result.get('data'), dict):
+                    apply_observation(target, result['data'])
+                if all(t["status"] == "submitted" for t in post["targets"]):
+                    post.update(status="published", publishedAt=datetime.now(timezone.utc).isoformat())
+                    self.stop("Đã gửi hết danh sách. Bài có thể đang chờ quản trị viên duyệt.")
+                self.store.save()
+        except Exception as error:
+            async with self.lock:
+                target.update(status="uncertain" if click_possible else "failed", error=str(error))
+                self.stop("Chưa rõ kết quả. Kiểm tra nhóm trước khi tiếp tục." if click_possible else f"Đã dừng: {error}")
+                post["note"] = self.queue["message"]
+                self.store.save()
+        finally:
+            async with self.lock:
+                self.queue.update(inFlight=False, currentUrl=None)
+                if self.queue["running"]:
+                    plan = self.next_plan(post)
+                    if plan.slot != self.queue.get('dispatchSlot') or (plan.when - datetime.now(timezone.utc)).total_seconds() > 1800:
+                        self.park(post, plan)
+                        self.store.save()
+                    else:
+                        self.queue.update(nextAt=plan.when.isoformat(), message="Đang nghỉ 3 phút trước nhóm tiếp theo.")
+
+    async def check_approval(self, post_id, url, automatic=False):
+        async with self.lock:
+            if self.queue['running'] or self.queue['inFlight'] or self.browser_busy:
+                if automatic:
+                    return
+                raise ValueError('Tạm dừng hàng chờ và đợi thao tác hiện tại xong trước khi kiểm tra trạng thái.')
+            post = next((p for p in self.store.posts if p['id'] == post_id), None)
+            target = next((t for t in post['targets'] if t['url'] == url), None) if post else None
+            if target is None or target['status'] not in {'submitted', 'uncertain'}:
+                raise ValueError('Chỉ kiểm tra bài đã gửi hoặc chưa rõ kết quả gửi.')
+            self.browser_busy = True
+            request = dict(url=url, caption=post['caption'], attemptedAt=target.get('attemptedAt'), postUrl=target.get('facebookPostUrl'))
+        try:
+            result = await self.browser.call('checkApproval', **request)
+            observation = (result or {}).get('data') or {'status':'unknown', 'reason':'MCP chưa trả về bằng chứng trạng thái.'}
+        except Exception as error:
+            observation = {'status':'unknown', 'reason':str(error)}
+        finally:
+            async with self.lock:
+                self.browser_busy = False
+        async with self.lock:
+            # A concurrent user confirmation must not be reverted by a stale read.
+            if target.get('facebookApproval') != 'approved':
+                apply_observation(target, observation)
+            if not post.get('deletedAt') and all(t['status']=='submitted' for t in post['targets']):
+                post.update(status='published', publishedAt=post.get('publishedAt') or now_iso())
+            self.store.save()
+            return copy.deepcopy(target)
+
+    async def poll_approvals(self):
+        # Reuse an already open browser only; never open a fresh Facebook session in the background.
+        process = getattr(self.browser, 'process', None)
+        if process is None or process.poll() is not None:
+            return
+        async with self.lock:
+            if self.queue['running'] or self.queue['inFlight'] or self.browser_busy:
+                return
+            now = datetime.now(timezone.utc)
+            candidates = [(p, t) for p in self.store.posts for t in p['targets']
+                          if t['status'] in {'submitted', 'uncertain'} and t.get('facebookApproval') != 'approved'
+                          and (not t.get('approvalCheckedAt') or (now-parse_time(t['approvalCheckedAt'])).total_seconds() >= 900)]
+            candidates.sort(key=lambda pair:pair[1].get('approvalCheckedAt') or '')
+        if candidates:
+            post, target = candidates[0]
+            await self.check_approval(post['id'], target['url'], automatic=True)
+
+    async def loop(self):
+        while True:
+            try:
+                await self.tick()
+                await self.poll_approvals()
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                self.stop(f"Hàng chờ dừng do lỗi: {error}")
+            await asyncio.sleep(1)

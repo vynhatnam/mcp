@@ -1,0 +1,35 @@
+"""Validate read-only browser observations before releasing a group lock."""
+import re
+from urllib.parse import urlparse
+from .domain import now_iso
+
+
+def apply_observation(target, result):
+    status = result.get('status', 'unknown')
+    target['approvalCheckedAt'] = now_iso()
+    target['approvalCheckNote'] = str(result.get('reason') or 'Chưa xác định được trạng thái bài.')[:1200]
+    link = result.get('postUrl')
+    if status in {'pending', 'rejected'} and result.get('evidence') == 'own_content_' + status and result.get('groupUrl') == target['url']:
+        # Pending cards may have no public permalink yet. This observation can
+        # mark pending, but must never release the lock or resolve uncertain sends.
+        target.update(facebookApproval=status, approvalCheckStatus=status, facebookApprovalSource='mcp_observation')
+        return
+    valid = False
+    if isinstance(link, str):
+        url = urlparse(link)
+        group = urlparse(target['url']).path.strip('/').split('/')[-1]
+        valid = (url.scheme == 'https' and url.netloc in {'facebook.com', 'www.facebook.com', 'm.facebook.com'}
+                 and re.fullmatch(r'/groups/' + re.escape(group) + r'/(posts|permalink)/\d+/?', url.path) is not None)
+        if valid and target.get('facebookPostUrl'):
+            valid = target['facebookPostUrl'].rstrip('/').split('/')[-1] == url.path.rstrip('/').split('/')[-1]
+    if status in {'approved', 'pending'} and valid:
+        target['facebookPostUrl'] = link
+        target['facebookApproval'] = status
+        if target['status'] == 'uncertain':
+            target.update(status='submitted', submittedAt=target.get('submittedAt') or target.get('attemptedAt') or now_iso(), error=None)
+        if status == 'approved':
+            target.update(facebookApprovedAt=now_iso(), facebookApprovalSource='mcp_observation')
+    else:
+        target['approvalCheckStatus'] = 'unknown'
+        return
+    target['approvalCheckStatus'] = status

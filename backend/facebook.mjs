@@ -1,0 +1,33 @@
+// Fixed application code; user content is serialized only as data.
+function preflight(url) {
+  return `{
+    if (new URL(page.url()).pathname.replace(/\\/$/, '') !== new URL(${JSON.stringify(url)}).pathname.replace(/\\/$/, '')) throw new Error('Chưa vào đúng nhóm. Hãy đăng nhập và kiểm tra quyền đăng.');
+    const warning = page.getByText(/temporarily blocked|you can.t post|we limit how often|tạm thời bị chặn|bạn đã bị chặn|bạn không thể đăng|chúng tôi hạn chế tần suất|tài khoản của bạn bị hạn chế/i);
+    for (const item of await warning.all()) if (await item.isVisible()) throw new Error('Facebook hiển thị hạn chế. Hàng chờ dừng để bạn kiểm tra.');
+  }`;
+}
+export function prepareCode(draft, url, imagePath) {
+  return `async (page) => {
+    ${preflight(url)}
+    await page.getByRole('button', { name: /Viết gì đó|Write something|Bạn viết gì đi/ }).first().click();
+    const dialog = page.getByRole('dialog').filter({ has: page.locator('[contenteditable="true"][role="textbox"]') }).last();
+    await dialog.waitFor();
+    await dialog.locator('[contenteditable="true"][role="textbox"]').first().fill(${JSON.stringify(draft.caption)});
+    ${imagePath ? `if (!await dialog.locator('input[type="file"]').count()) await dialog.getByRole('button', { name: /Ảnh\\/video|Photo\\/video/i }).first().click();
+    await dialog.locator('input[type="file"]').first().setInputFiles(${JSON.stringify(imagePath)});` : ''}
+    return 'Đã chuẩn bị nội dung trong đúng nhóm.';
+  }`;
+}
+export function publishCode(draft, url, hasImage) {
+  return `async (page) => {
+    ${preflight(url)}
+    const dialog = page.getByRole('dialog').filter({ has: page.locator('[contenteditable="true"][role="textbox"]') }).last();
+    const text = await dialog.locator('[contenteditable="true"][role="textbox"]').first().innerText();
+    if (text.trim() !== ${JSON.stringify(draft.caption.trim())}) throw new Error('Nội dung Facebook khác bản được duyệt.');
+    ${hasImage ? `if (!await dialog.locator('img[src^="blob:"]').count()) throw new Error('Chưa xác nhận được ảnh đính kèm.');` : ''}
+    await dialog.getByRole('button', { name: /^(Đăng|Post)$/ }).click();
+    await dialog.waitFor({ state: 'hidden', timeout: 15000 });
+    ${preflight(url)}
+    return 'Đã gửi; bài có thể đang chờ quản trị viên duyệt.';
+  }`;
+}

@@ -174,3 +174,9 @@ Thống kê có ô Bị nhóm từ chối, bộ lọc và trạng thái tương 
 ### Theo dõi đủ bốn mục Facebook
 
 Mỗi lượt kiểm tra đọc cả my_pending_content, my_posted_content, my_declined_content và my_removed_content của đúng nhóm. Chỉ cập nhật khi tìm thấy duy nhất đầy đủ nội dung bài trong một mục: Đang chờ, Đã đăng thành công, Bị nhóm từ chối hoặc Đã gỡ. Nội dung trùng nhiều mục, bị rút gọn hoặc không tải được sẽ trả về chưa xác định, giữ kết quả đã xác minh trước đó và ghi chú lần kiểm tra. Bài đã đăng vẫn được kiểm tra định kỳ khi MCP đang mở để phát hiện chuyển sang Đã gỡ. Bị từ chối/đã gỡ không tự gửi lại và tiếp tục khóa nhóm. Cần khởi động lại backend và tải lại frontend để áp dụng. Các kiểm tra dùng dữ liệu mô phỏng, chưa xác minh đủ bốn mục bằng bài thật.
+
+### Tự thích và bình luận sau xác minh
+
+Khi xác minh bài đã đăng, ứng dụng chỉ thích và bình luận nếu có link/mã bài cụ thể trong đúng nhóm. Nội dung cố định: “Quan tâm đến vị trí thì ib mình nhé”. Worker mở đúng permalink và đối chiếu lại tác giả, toàn bộ nội dung và thời điểm gửi trước thao tác. Chưa đủ bằng chứng thì dừng, không tương tác bài khác. Không tương tác bài đang chờ, bị từ chối, đã gỡ hoặc bài đã xóa local.
+
+Lượt tương tác được ghi vào dữ liệu trước khi thao tác và không tự thử lại nếu bị ngắt hoặc chưa rõ kết quả. Nếu bài đã thích thì không bấm bỏ thích; nếu thấy bình luận cùng nội dung thì không gửi thêm. Chi tiết bài hiển thị ghi chú kết quả. Kiểm tra mô phỏng trong trình duyệt riêng đã chạy; chưa xác minh chức năng bằng thao tác trên Facebook thật. Khởi động lại backend và tải lại frontend để áp dụng. Kiểm tra bằng MCP giờ có thể thực hiện thích/bình luận sau khi xác minh thành công.

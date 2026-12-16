@@ -11,6 +11,13 @@ def apply_observation(target, result):
     link = result.get('postUrl')
     if status in {'pending', 'approved', 'rejected', 'removed'} and result.get('evidence') == 'own_content_' + status and result.get('groupUrl') == target['url']:
         target.update(facebookApproval=status, approvalCheckStatus=status, facebookApprovalSource='mcp_observation')
+        if isinstance(link, str):
+            group = urlparse(target['url']).path.strip('/').split('/')[-1]
+            parsed = urlparse(link)
+            if (parsed.scheme == 'https' and parsed.netloc == 'www.facebook.com'
+                    and re.fullmatch(r'/groups/' + re.escape(group) + r'/posts/\d+/?', parsed.path)
+                    and (not target.get('facebookPostUrl') or target['facebookPostUrl'].rstrip('/') == link.rstrip('/'))):
+                target['facebookPostUrl'] = link
         if status == 'approved':
             target.update(facebookApprovedAt=now_iso())
             if target['status'] == 'uncertain':

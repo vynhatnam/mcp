@@ -11,6 +11,8 @@ export function inspectPage(input) {
       const url = new URL(value, location.href);
       if (!['www.facebook.com','facebook.com','m.facebook.com'].includes(url.hostname)) return null;
       if (url.pathname === '/profile.php') return url.searchParams.get('id') ? `id:${url.searchParams.get('id')}` : null;
+      const groupUser=url.pathname.match(/^\/groups\/[^/]+\/user\/(\d+)\/?$/);
+      if(groupUser)return `id:${groupUser[1]}`;
       const match = url.pathname.match(/^\/([A-Za-z0-9.]+)\/?$/);
       return match && !['me','login','checkpoint','groups'].includes(match[1]) ? `user:${match[1]}` : null;
     } catch { return null; }
@@ -43,7 +45,20 @@ export function inspectPage(input) {
     if (unique.length === 1) {
       const status = {pending:'pending',posted:'approved',declined:'rejected',removed:'removed'}[category];
       const labels = {pending:'Đang chờ',approved:'Đã đăng',rejected:'Bị từ chối',removed:'Đã gỡ'};
-      return {status, evidence:`own_content_${status}`, groupUrl:input.groupUrl,
+      let postUrl;
+      if(status==='approved'){
+        // Stop at the first post container; never collect a neighboring post's link.
+        for(let card=unique[0].parentElement;card && card.getAttribute('role')!=='main';card=card.parentElement){
+          if(!card.querySelector('h2,h3,[role="heading"]'))continue;
+          const links=[...card.querySelectorAll('a[href]')].map(a=>{
+            try{const u=new URL(a.href);const m=u.pathname.match(/^\/groups\/([^/]+)\/(?:posts|permalink)\/(\d+)\/?$/);return ['www.facebook.com','facebook.com','m.facebook.com'].includes(u.hostname)&&m?.[1]===groupId?`https://www.facebook.com/groups/${groupId}/posts/${m[2]}/`:null;}catch{return null;}
+          }).filter(Boolean);
+          if(new Set(links).size===1)postUrl=links[0];
+          break;
+        }
+        if(input.postUrl && postUrl && new URL(input.postUrl).pathname.replace('/permalink/','/posts/').replace(/\/$/,'')!==new URL(postUrl).pathname.replace(/\/$/,''))return {status:'unknown',reason:'Mã bài tìm thấy không khớp mã bài đã lưu.'};
+      }
+      return {status, evidence:`own_content_${status}`, groupUrl:input.groupUrl, ...(postUrl?{postUrl}:{}),
         reason:`Tìm thấy duy nhất toàn bộ nội dung bài trong mục ${labels[status]} của đúng nhóm.${status==='approved'?'':' Nhóm tiếp tục khóa, không tự gửi lại.'}`};
     }
     return {status:'unknown',reason:unique.length>1?'Có nhiều bài trùng nội dung, chưa xác định được đúng bài.':'Chưa tìm thấy toàn bộ nội dung bài trong mục trạng thái đang xem. Nhóm vẫn giữ khóa.'};
@@ -69,7 +84,7 @@ export function inspectPage(input) {
   for (const article of document.querySelectorAll('[role="article"]')) {
     if (!visible(article)) continue;
     const messages = [...article.querySelectorAll('[data-ad-preview="message"], [data-ad-comet-preview="message"]')].filter(visible);
-    if (!messages.some(message => normalize(message.innerText) === normalize(input.caption))) continue;
+    if (!messages.some(message => captionText(message) === normalize(input.caption))) continue;
     const author = [...article.querySelectorAll('h2 a[href], h3 a[href], strong a[href]')].filter(visible).some(link => identity(link.href) === own);
     if (!author) continue;
     let permalink;

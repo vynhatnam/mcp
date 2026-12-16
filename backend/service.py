@@ -21,6 +21,8 @@ class Service:
             post['postingMode'] = posting_mode(post)
             post.setdefault("scheduledAt", None)
             for target in post["targets"]:
+                if target.get('engagementStatus') == 'started':
+                    target.update(engagementStatus='uncertain', engagementNote='Ứng dụng dừng giữa lượt tương tác. Không tự thích/bình luận lại; hãy kiểm tra bài trên Facebook.')
                 if target["status"] == "submitting":
                     target["status"] = "uncertain"
                     target["error"] = "Ứng dụng dừng giữa lần gửi. Kiểm tra cả bài chờ duyệt trước khi xác nhận."
@@ -145,6 +147,7 @@ class Service:
                     post.update(status="published", publishedAt=datetime.now(timezone.utc).isoformat())
                     self.stop("Đã gửi hết danh sách. Bài có thể đang chờ quản trị viên duyệt.")
                 self.store.save()
+                await self.engage_approved(post, target)
         except Exception as error:
             async with self.lock:
                 target.update(status="uncertain" if click_possible else "failed", error=str(error))
@@ -180,9 +183,6 @@ class Service:
             observation = (result or {}).get('data') or {'status':'unknown', 'reason':'MCP chưa trả về bằng chứng trạng thái.'}
         except Exception as error:
             observation = {'status':'unknown', 'reason':str(error)}
-        finally:
-            async with self.lock:
-                self.browser_busy = False
         async with self.lock:
             # A concurrent user confirmation must not be reverted by a stale read.
             if not (target.get('facebookApprovalSource') == 'user_confirmation' and target.get('facebookApprovedAt', '') > observation_started):
@@ -190,7 +190,41 @@ class Service:
             if not post.get('deletedAt') and all(t['status']=='submitted' for t in post['targets']):
                 post.update(status='published', publishedAt=post.get('publishedAt') or now_iso())
             self.store.save()
+            try:
+                if observation.get('status') == 'approved':
+                    await self.engage_approved(post, target)
+            finally:
+                self.browser_busy = False
             return copy.deepcopy(target)
+
+    async def engage_approved(self, post, target):
+        # Caller holds the service lock. Persist intent before any browser write.
+        # An interrupted/uncertain attempt is never retried automatically.
+        if post.get('deletedAt') or target.get('facebookApproval') != 'approved':
+            return
+        link = target.get('facebookPostUrl')
+        if not link:
+            target['engagementNote'] = 'Chờ xác định link/mã bài chính xác trước khi thích và bình luận.'
+            self.store.save()
+            return
+        if target.get('engagementStatus') in {'started', 'done', 'uncertain'}:
+            return
+        if any(t is not target and t.get('facebookPostUrl') == link and t.get('engagementStatus') in {'started', 'done', 'uncertain'}
+               for p in self.store.posts for t in p['targets']):
+            target.update(engagementStatus='done', engagementNote='Link bài này đã có lượt tương tác; không lặp lại.')
+            self.store.save()
+            return
+        target.update(engagementStatus='started', engagementAttemptedAt=now_iso(), engagementNote='Đang xác minh đúng bài để thích và bình luận.')
+        self.store.save()
+        try:
+            result = await self.browser.call('engagePost', groupUrl=target['url'], postUrl=link, caption=post['caption'], attemptedAt=target.get('attemptedAt'))
+            data = (result or {}).get('data') or {}
+            if data.get('status') != 'done':
+                raise ValueError('Chưa xác nhận xong thao tác thích/bình luận.')
+            target.update(engagementStatus='done', engagementCompletedAt=now_iso(), engagementNote='Đã thích và đã có bình luận: Quan tâm đến vị trí thì ib mình nhé')
+        except Exception as error:
+            target.update(engagementStatus='uncertain', engagementNote=f'Chưa xác nhận tương tác: {error}. Không tự thử lại để tránh bình luận trùng.')
+        self.store.save()
 
     async def poll_approvals(self):
         # Reuse an already open browser only; never open a fresh Facebook session in the background.

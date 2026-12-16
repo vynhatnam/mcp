@@ -99,6 +99,8 @@ test('Real DOM: category routes match full emoji caption without article roles, 
     assert.equal((await inspect('my_pending_content/',message)).status,'pending');
     for(const html of ['',message+message,'<div dir="auto">🚀 Tuyển kỹ sư…</div>'])assert.equal((await inspect('my_declined_content/',html)).status,'unknown');
     assert.equal((await inspect('my_posted_content/',message)).status,'approved');
+    const linked='<section><h2>Recruiter</h2><a href="https://www.facebook.com/groups/123/posts/45/">Time</a>'+message+'</section>';
+    assert.equal((await inspect('my_posted_content/',linked)).postUrl,'https://www.facebook.com/groups/123/posts/45/');
     assert.equal((await inspect('my_removed_content/',message)).status,'removed');
   } finally {await browser.close();}
 });

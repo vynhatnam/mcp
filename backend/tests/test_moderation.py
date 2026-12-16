@@ -74,7 +74,7 @@ class ReadOnlyCheckTests(unittest.IsolatedAsyncioTestCase):
                 browser.fail=True;await service.check_approval('check',target['url'])
                 self.assertIsNotNone(group_blocker(store.posts,target['url']));self.assertFalse(service.browser_busy)
                 browser.fail=False;await service.check_approval('check',target['url'])
-                self.assertIsNone(group_blocker(store.posts,target['url']));self.assertEqual(browser.calls,['checkApproval','checkApproval'])
+                self.assertIsNone(group_blocker(store.posts,target['url']));self.assertEqual(browser.calls,['checkApproval','checkApproval','engagePost'])
                 service.queue.update(running=True)
                 with self.assertRaises(ValueError):await service.check_approval('check',target['url'])
             finally:store.close()

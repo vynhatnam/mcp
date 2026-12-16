@@ -10,7 +10,7 @@
     "test": "node scripts/test-backend.mjs",
     "test:ui": "node scripts/ui-smoke.mjs",
     "test:groups": "node scripts/groups-smoke.mjs",
-    "test:mcp": "node --test backend/tests/test_mcp_bridge.mjs backend/tests/test_moderation_dom.mjs",
+    "test:mcp": "node --test backend/tests/test_mcp_bridge.mjs backend/tests/test_moderation_dom.mjs backend/tests/test_engagement.mjs",
     "check:mcp": "node scripts/mcp-smoke.mjs"
   },
   "engines": {

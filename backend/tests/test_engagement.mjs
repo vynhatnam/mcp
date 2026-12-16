@@ -1,7 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { engagePost, interactionCode, FOLLOWUP_COMMENT } from '../engagement.mjs';
-import { resolvePostLink, canonicalPostUrl, findPostLink } from '../post-link.mjs';
+import { resolvePostLink, canonicalPostUrl, findPostLink, selectFirstPosted } from '../post-link.mjs';
+import { inspectPage } from '../moderation.mjs';
+
+test('Fragmented inline text and block paragraphs match consistently in stats and first-post selection',async()=>{
+  const {chromium}=await import('playwright');const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const page=await browser.newPage();
+    const input={groupUrl:'https://www.facebook.com/groups/123/',caption:'🚀 SONION VIETNAM IS HIRING\n📍 TP.HCM\nỨng tuyển: hr@example.com',ownContent:true};
+    await page.route('https://www.facebook.com/**',r=>r.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><main role="main"><section><h2>Long</h2><div data-ad-preview="message"><span><img alt="🚀"></span><span> </span><span>SON</span><span>ION</span><span> VIETNAM IS HIRING</span><p><img alt="📍"> <span>TP.</span><span>HCM</span></p><p>Ứng tuyển: <a href="mailto:hr@example.com">hr@example.com</a></p><button>Ẩn bớt</button></div><button>Xem trong nhóm</button></section></main>`}));
+    await page.goto(input.groupUrl+'my_posted_content/');
+    assert.equal((await page.evaluate(inspectPage,input)).status,'approved');
+    assert.equal((await page.evaluate(selectFirstPosted,input)).firstPostedValid,true);
+  }finally{await browser.close();}
+});
+
+test('Delayed See more replaces the first card, then fragmented caption opens and comments successfully',async()=>{
+  const {chromium}=await import('playwright');const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const page=await browser.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    const caption='🚀 SONION VIETNAM IS HIRING\n📍 TP.HCM\nỨng tuyển: hr@example.com';
+    const message='<div data-ad-preview="message"><span><img alt="🚀"></span><span> </span><span>SON</span><span>ION</span><span> VIETNAM IS HIRING</span><p><img alt="📍"> <span>TP.</span><span>HCM</span></p><p>Ứng tuyển: <a href="mailto:hr@example.com">hr@example.com</a></p><button>Ẩn bớt</button></div>';
+    await page.route('https://www.facebook.com/**',r=>r.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><main role="main"><button>Mới nhất trước</button><section id="first"><h2>Long</h2><div data-ad-preview="message">🚀 SONION…<button onclick="expandFirst()">Xem thêm</button></div><button onclick="openPost()">Xem trong nhóm</button></section></main><script>
+      const message=${JSON.stringify(message)};
+      function expandFirst(){setTimeout(()=>{document.getElementById('first').outerHTML='<section id="first"><h2>Long</h2>'+message+'<button onclick="openPost()">Xem trong nhóm</button></section>';window.expanded=true;},150);}
+      function openPost(){window.openedCount=(window.openedCount||0)+1;const d=document.createElement('div');d.setAttribute('role','dialog');d.innerHTML='<h2>Bài viết của Long</h2>'+message+'<button id="mockLike">Thích</button><input aria-label="Viết bình luận">';d.querySelector('#mockLike').onclick=function(){this.setAttribute('aria-pressed','true');window.likes=(window.likes||0)+1};const b=d.querySelector('input');b.onkeydown=e=>{if(e.key==='Enter'){const p=document.createElement('p');p.textContent=b.value;b.value='';d.append(p);window.comments=(window.comments||0)+1}};document.body.append(d);}
+    </script>`}));
+    const tool=async(name,args)=>{
+      if(name==='browser_navigate'){await page.goto(args.url);return {content:[]};}
+      const data=await (0,eval)('('+args.code+')')(page);
+      return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
+    };
+    const input={groupUrl:'https://www.facebook.com/groups/123/',caption,verifiedPosted:true,selectionMode:'first_posted'};
+    const opened=await resolvePostLink(tool,input);
+    assert.equal(opened.status,'opened',JSON.stringify({opened,errors,expanded:await page.evaluate(()=>window.expanded)}));assert.equal(await page.evaluate(()=>window.expanded),true);
+    assert.equal((await engagePost(tool,{...input,useOpenedPost:true,openedUrl:opened.openedUrl})).status,'done');
+    assert.deepEqual(await page.evaluate(()=>({opened:window.openedCount,likes:window.likes,comments:window.comments})),{opened:1,likes:1,comments:1});
+  }finally{await browser.close();}
+});
 
 test('No write tool call without exact verified post identity',async()=>{
   const input={groupUrl:'https://www.facebook.com/groups/123/',postUrl:'https://www.facebook.com/groups/123/posts/45/',caption:'Content'};

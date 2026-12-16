@@ -44,15 +44,22 @@ export async function resolvePostLink(browserTool,input){
     const marked=resultData(await browserTool('browser_run_code',{code:firstPostedCode({...input,markOnly:true})}));
     if(!marked.firstPostedValid)return marked;
   }
-  await browserTool('browser_run_code',{code:`async(page)=>{
+  const expandCode=`async(page)=>{
     const more=${first?"page.locator('[data-recruit-first-post=\"true\"]')":"page.getByRole('main').last()"}.getByRole('button',{name:/^(See more|Xem thêm)$/i});
     for(let i=0;i<12 && await more.count();i++){
       if(!await more.first().isVisible())break;
       try{await more.first().click({timeout:2000});}catch{break;}
     }
     return 'Expanded posted content';
-  }`});
-  const candidate=resultData(await browserTool('browser_run_code',{code:first?firstPostedCode(input):resolveLinkCode(input)}));
+  }`;
+  await browserTool('browser_run_code',{code:expandCode});
+  let candidate=resultData(await browserTool('browser_run_code',{code:first?firstPostedCode(input):resolveLinkCode(input)}));
+  if(first&&!candidate.firstPostedValid&&candidate.needsExpansion){
+    // React can replace the card after sorting/expanding. The inspection above
+    // marks the current first card again; expand that card, not a stale element.
+    await browserTool('browser_run_code',{code:expandCode});
+    candidate=resultData(await browserTool('browser_run_code',{code:firstPostedCode(input)}));
+  }
   if(!(first?candidate.firstPostedValid:candidate.matchesSendTime))return {status:'blocked',reason:candidate.reason||'Chưa xác định được đúng bài để mở.'};
   if(candidate.viewInGroup){
     const opened=resultData(await browserTool('browser_run_code',{code:`async(page)=>{
@@ -87,11 +94,14 @@ export async function resolvePostLink(browserTool,input){
   return postUrl?{status:'resolved',binding,postUrl}:{status:'blocked',reason:'Đã mở thời điểm đăng nhưng Facebook chưa cung cấp link bài chính xác. Chưa gửi bình luận.'};
 }
 
-export function firstPostedCode(input){return `async(page)=>await page.evaluate(${selectFirstPosted.toString()},${JSON.stringify(input)})`;}
+export function firstPostedCode(input){return `async(page)=>{
+  ${input.markOnly?'':`await page.waitForFunction(input=>(${selectFirstPosted.toString()})(input).firstPostedValid===true,${JSON.stringify(input)},{timeout:3500}).catch(()=>{});`}
+  return await page.evaluate(${selectFirstPosted.toString()},${JSON.stringify(input)});
+}`;}
 
 export function selectFirstPosted(input){
   const norm=s=>String(s||'').normalize('NFC').replace(/\s+/g,' ').trim();
-  const read=n=>n.nodeType===3?n.textContent:n.tagName==='IMG'?(n.getAttribute('alt')||''):n.tagName==='BR'?' ':n.tagName==='BUTTON'||n.getAttribute?.('role')==='button'?'':[...n.childNodes].map(read).join(['DIV','P','LI'].includes(n.tagName)?' ':'');
+  const read=n=>{if(n.nodeType===3)return n.textContent;if(n.tagName==='BUTTON'||n.getAttribute?.('role')==='button')return '';if(n.tagName==='IMG')return n.getAttribute('alt')||'';if(!n.childNodes)return n.innerText||'';const text=[...n.childNodes].map(read).join('');return /^(DIV|P|BR|LI)$/.test(n.tagName)?' '+text+' ':text;};
   const group=new URL(input.groupUrl);
   if(location.origin!==group.origin||location.pathname.replace(/\/$/,'')!==group.pathname+'my_posted_content')return {status:'blocked',reason:'Chưa ở mục Đã đăng của đúng nhóm.'};
   document.querySelectorAll('[data-recruit-first-post]').forEach(e=>e.removeAttribute('data-recruit-first-post'));
@@ -103,8 +113,10 @@ export function selectFirstPosted(input){
   if(!card)return {status:'blocked',reason:'Chưa xác định được thẻ bài đầu tiên.'};
   card.setAttribute('data-recruit-first-post','true');
   if(input.markOnly)return {firstPostedValid:true};
-  const exact=[...card.querySelectorAll('[dir="auto"],[data-ad-preview="message"],[data-ad-comet-preview="message"]')].some(e=>e.getClientRects().length&&norm(read(e))===norm(input.caption));
-  if(!exact)return {status:'blocked',reason:'Bài đầu tiên không khớp nội dung bài vừa chuyển Đã đăng. Không chuyển sang bài cũ phía dưới.'};
+  const bodies=[...card.querySelectorAll('[dir="auto"],[data-ad-preview="message"],[data-ad-comet-preview="message"]')].filter(e=>e.getClientRects().length);
+  const exact=bodies.some(e=>norm(read(e))===norm(input.caption)||norm(e.innerText)===norm(input.caption));
+  const needsExpansion=[...card.querySelectorAll('button,[role="button"]')].some(e=>e.getClientRects().length&&/^(Xem thêm|See more)$/i.test(norm(e.innerText||e.getAttribute('aria-label'))));
+  if(!exact)return {status:'blocked',needsExpansion,reason:needsExpansion?'Bài đầu tiên còn rút gọn; chưa đọc đủ nội dung để mở bình luận.':!bodies.length?'Chưa đọc được vùng nội dung bài đầu tiên.':'Bài đầu tiên không khớp nội dung bài vừa chuyển Đã đăng. Không chuyển sang bài cũ phía dưới.',diagnostics:{expectedChars:norm(input.caption).length,readChars:bodies.map(e=>norm(read(e)).length)}};
   view.setAttribute('data-recruit-view-group','true');
   return {firstPostedValid:true,viewInGroup:true};
 }
@@ -115,7 +127,7 @@ export function resolveLinkCode(input){
 
 export function findPostLink(input){
   const norm=v=>String(v||'').normalize('NFC').replace(/\s+/g,' ').trim();
-  const read=node=>node.nodeType===3?node.textContent:node.tagName==='IMG'?(node.getAttribute('alt')||''):node.tagName==='BR'?' ':['BUTTON'].includes(node.tagName)||node.getAttribute?.('role')==='button'?'':[...node.childNodes].map(read).join(['DIV','P','LI'].includes(node.tagName)?' ':'');
+  const read=n=>{if(n.nodeType===3)return n.textContent;if(n.tagName==='BUTTON'||n.getAttribute?.('role')==='button')return '';if(n.tagName==='IMG')return n.getAttribute('alt')||'';if(!n.childNodes)return n.innerText||'';const text=[...n.childNodes].map(read).join('');return /^(DIV|P|BR|LI)$/.test(n.tagName)?' '+text+' ':text;};
   const group=new URL(input.groupUrl).pathname.split('/')[2];
   const own=new URL(input.groupUrl+'my_posted_content/');
   if(location.origin!=='https://www.facebook.com'||location.pathname.replace(/\/$/,'')!==own.pathname.replace(/\/$/,''))return {status:'blocked',reason:'Chưa ở mục Đã đăng của đúng nhóm.'};
@@ -186,7 +198,7 @@ export function findPostLink(input){
 
 export function markOpenedDialog(input){
   const norm=v=>String(v||'').normalize('NFC').replace(/\s+/g,' ').trim();
-  const read=n=>n.nodeType===3?n.textContent:n.tagName==='IMG'?(n.getAttribute('alt')||''):n.tagName==='BR'?' ':n.tagName==='BUTTON'||n.getAttribute?.('role')==='button'?'':[...n.childNodes].map(read).join(['DIV','P','LI'].includes(n.tagName)?' ':'');
+  const read=n=>{if(n.nodeType===3)return n.textContent;if(n.tagName==='BUTTON'||n.getAttribute?.('role')==='button')return '';if(n.tagName==='IMG')return n.getAttribute('alt')||'';if(!n.childNodes)return n.innerText||'';const text=[...n.childNodes].map(read).join('');return /^(DIV|P|BR|LI)$/.test(n.tagName)?' '+text+' ':text;};
   document.querySelectorAll('[data-recruit-opened-post]').forEach(e=>e.removeAttribute('data-recruit-opened-post'));
   const group=new URL(input.groupUrl).pathname.split('/')[2];
   if(location.origin!=='https://www.facebook.com'||location.pathname.split('/')[2]!==group)return {opened:false,url:location.href};

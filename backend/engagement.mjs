@@ -32,7 +32,7 @@ export function interactionCode(input) {
     if(new URL(page.url()).origin!=='https://www.facebook.com'||new URL(page.url()).pathname.replace(/\\/$/,'')!==new URL(expected).pathname.replace(/\\/$/,''))return {status:'blocked',reason:'Trang không khớp bài/mục Đã đăng vừa xác minh.'};
     await page.evaluate(({caption,opened})=>{
       const norm=s=>String(s||'').normalize('NFC').replace(/\\s+/g,' ').trim();
-      const read=n=>n.nodeType===3?n.textContent:n.tagName==='BR'?' ':n.tagName==='IMG'?(n.getAttribute('alt')||''):n.tagName==='BUTTON'||n.getAttribute?.('role')==='button'?'':[...n.childNodes].map(read).join(n.tagName==='DIV'||n.tagName==='P'?' ':'');
+      const read=n=>{if(n.nodeType===3)return n.textContent;if(n.tagName==='BUTTON'||n.getAttribute?.('role')==='button')return '';if(n.tagName==='IMG')return n.getAttribute('alt')||'';if(!n.childNodes)return n.innerText||'';const text=[...n.childNodes].map(read).join('');return /^(DIV|P|BR|LI)$/.test(n.tagName)?' '+text+' ':text;};
       document.querySelectorAll('[data-recruit-followup]').forEach(el=>el.removeAttribute('data-recruit-followup'));
       document.querySelectorAll('[data-recruit-comment-dialog]').forEach(el=>el.removeAttribute('data-recruit-comment-dialog'));
       const scopes=document.querySelectorAll('[data-recruit-opened-post="true"]');

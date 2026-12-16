@@ -193,3 +193,11 @@ File tối đa 12 MB; không lưu workbook gốc lên server hoặc GitHub. Danh
 ### Tự gom các link đã lưu vào danh mục
 
 Vào Nhóm đã lưu, tích ô trước các nhóm cần gom (hoặc Chọn tất cả đang hiển thị), bấm Thêm vào danh mục, nhập tên như Quận 9 rồi Lưu vào danh mục. Có thể chọn danh mục đã có để thêm nhóm. Lựa chọn được giữ khi tìm kiếm, đổi bộ lọc và làm mới dữ liệu. Tên/link Facebook và các danh mục cũ được giữ nguyên; thao tác chỉ sắp xếp thư viện, không đăng bài. Khi tạo bài, lọc Quận 9 rồi chọn các nhóm bên trong. File Excel và dữ liệu local không đưa vào Git.
+
+### Mở bài bằng Xem trong nhóm
+
+Nếu thẻ bài Đã đăng có nút Xem trong nhóm, MCP ưu tiên bấm đúng nút trên thẻ khớp nội dung, mở hộp Bài viết của… rồi thích/bình luận trong chính hộp đó. Giữ nguyên hộp đang mở, không điều hướng mất hộp để quét lại. Trường hợp Facebook không đổi URL vẫn hoạt động bằng phiên ngữ cảnh dùng một lần trong worker, chỉ hợp lệ cho đúng nhóm/nội dung và không lưu token vào database. Nếu hộp đóng hoặc ngữ cảnh đổi thì dừng và chờ lần kiểm tra sau. Nếu đọc được permalink từ hộp thì lưu vào bài; không tạo URL giả nếu Facebook chưa hiển thị mã bài. Đã kiểm tra bằng DOM mô phỏng, chưa thử bình luận trên Facebook thật.
+
+### Phân biệt bài vừa gửi với bài cũ giống nội dung
+
+Trước khi bấm Xem trong nhóm, bộ chọn đối chiếu toàn bộ nội dung và thời điểm attemptedAt/submittedAt của lượt gửi đang theo dõi. Ưu tiên timestamp máy đọc được; khi Facebook chỉ hiển thị thời gian tương đối (ví dụ 51 phút), dùng khoảng thời gian tương ứng để đối chiếu. Bài cũ cùng nội dung không được chọn thay thế, cũng không lấy tùy ý bài đầu hoặc bài mới nhất khác nội dung. Nhiều bài cùng thời gian gần nhau hoặc không đọc được thời gian thì dừng và ghi chú, không bình luận. Liên kết đã lưu từ bộ đọc cũ phải được ràng buộc lại với lượt gửi trước lần tương tác đầu tiên. Sau khi chọn đúng bài mới, mới bấm Xem trong nhóm để thích/bình luận trong hộp bài. Đã kiểm tra mô phỏng bài mới/cũ trùng nội dung và trường hợp mơ hồ; chưa xác minh trực tiếp trên Facebook thật.

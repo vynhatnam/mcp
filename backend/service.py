@@ -179,7 +179,7 @@ class Service:
             if target is None or target['status'] not in {'submitted', 'uncertain'}:
                 raise ValueError('Chỉ kiểm tra bài đã gửi hoặc chưa rõ kết quả gửi.')
             self.browser_busy = True
-            request = dict(url=url, caption=post['caption'], attemptedAt=target.get('attemptedAt'), postUrl=target.get('facebookPostUrl'))
+            request = dict(url=url, caption=post['caption'], attemptedAt=target.get('attemptedAt'), submittedAt=target.get('submittedAt'), postUrl=target.get('facebookPostUrl'))
             observation_started = now_iso()
         try:
             result = await self.browser.call('checkApproval', **request)
@@ -208,18 +208,27 @@ class Service:
         if target.get('approvalCheckStatus') != 'approved' or target.get('facebookApprovalSource') != 'mcp_observation':
             return
         link = target.get('facebookPostUrl')
+        opened_token = None
         if target.get('engagementStatus') in {'started', 'done', 'uncertain'}:
             return
-        if not link:
+        if not link or target.get('facebookPostBinding') != 'send_time' or target.get('facebookPostAttemptedAt') != target.get('attemptedAt'):
             target.update(engagementStatus='resolving', engagementNote='Đang tự lấy link của đúng bài trong mục Đã đăng.')
             self.store.save()
             try:
-                result = await self.browser.call('resolvePostLink', groupUrl=target['url'], caption=post['caption'], verifiedPosted=True)
+                result = await self.browser.call('resolvePostLink', groupUrl=target['url'], caption=post['caption'], attemptedAt=target.get('attemptedAt'), submittedAt=target.get('submittedAt'), verifiedPosted=True)
                 data = (result or {}).get('data') or {}
+                if data.get('binding') != 'send_time':
+                    raise ValueError(data.get('reason') or 'Chưa xác minh được bài thuộc đúng lượt gửi mới; không tương tác bài cũ.')
                 link = canonical_post_url(data.get('postUrl'), target['url'])
-                if data.get('status') != 'resolved' or not link:
+                if data.get('status') == 'opened' and data.get('openedPostToken'):
+                    opened_token = data['openedPostToken']
+                    target['engagementOpenedVia'] = 'view_in_group'
+                elif data.get('status') != 'resolved' or not link:
                     raise ValueError(data.get('reason') or 'Chưa lấy được link bài hợp lệ. Chờ lượt quét tiếp theo.')
-                target.update(facebookPostUrl=link, facebookPostId=link.rstrip('/').split('/')[-1], engagementStatus='waiting')
+                if link:
+                    target.update(facebookPostUrl=link, facebookPostId=link.rstrip('/').split('/')[-1])
+                target['engagementStatus'] = 'waiting'
+                target.update(facebookPostBinding='send_time', facebookPostAttemptedAt=target.get('attemptedAt'))
                 # Persist the exact destination before any like/comment command.
                 self.store.save()
             except Exception as error:
@@ -227,11 +236,12 @@ class Service:
                 self.store.save()
                 return
         link = canonical_post_url(link, target['url'])
-        if not link:
+        if not link and not opened_token:
             target.update(engagementStatus='waiting', engagementNote='Link đã lưu không thuộc đúng bài trong nhóm; chưa bình luận.')
             self.store.save()
             return
-        target.update(facebookPostUrl=link, facebookPostId=link.rstrip('/').split('/')[-1])
+        if link:
+            target.update(facebookPostUrl=link, facebookPostId=link.rstrip('/').split('/')[-1])
         if any(t is not target and ((link and t.get('facebookPostUrl') == link) or (t['url']==target['url'] and p.get('caption')==post['caption'])) and t.get('engagementStatus') in {'started', 'done', 'uncertain'}
                for p in self.store.posts for t in p['targets']):
             target.update(engagementStatus='done', engagementNote='Link bài này đã có lượt tương tác; không lặp lại.')
@@ -240,7 +250,7 @@ class Service:
         target.update(engagementStatus='started', engagementAttemptedAt=now_iso(), engagementNote='Đang xác minh đúng bài để thích và bình luận.')
         self.store.save()
         try:
-            result = await self.browser.call('engagePost', groupUrl=target['url'], postUrl=link, caption=post['caption'], attemptedAt=target.get('attemptedAt'), verifiedPosted=True)
+            result = await self.browser.call('engagePost', groupUrl=target['url'], postUrl=link, caption=post['caption'], attemptedAt=target.get('attemptedAt'), verifiedPosted=True, openedPostToken=opened_token)
             data = (result or {}).get('data') or {}
             if data.get('status') == 'blocked':
                 target.update(engagementStatus='waiting', engagementNote=data.get('reason') or 'Chưa mở được đúng bài để tương tác. Chờ lượt quét tiếp theo.')

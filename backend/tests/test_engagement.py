@@ -5,6 +5,33 @@ from backend.service import Service
 
 
 class EngagementTests(unittest.IsolatedAsyncioTestCase):
+    async def test_opened_dialog_context_is_used_without_inventing_a_permalink(self):
+        class Browser:
+            calls=[]
+            async def call(self,action,**kwargs):
+                self.calls.append(action)
+                if action=='resolvePostLink':return {'data':{'status':'opened','binding':'send_time','openedPostToken':'temporary-token'}}
+                self.token=kwargs['openedPostToken']
+                self.link=kwargs['postUrl']
+                return {'data':{'status':'done'}}
+        with tempfile.TemporaryDirectory() as folder:
+            store=Store(folder)
+            try:
+                browser=Browser();service=Service(store,browser)
+                target={'url':'https://www.facebook.com/groups/123/','status':'submitted','facebookApproval':'approved','approvalCheckStatus':'approved','facebookApprovalSource':'mcp_observation'}
+                post={'id':'test','caption':'content','targets':[target]};store.posts.append(post)
+                await service.engage_approved(post,target)
+                self.assertEqual(browser.calls,['resolvePostLink','engagePost'])
+                self.assertEqual(browser.token,'temporary-token')
+                self.assertIsNone(browser.link)
+                self.assertNotIn('facebookPostUrl',target)
+                self.assertNotIn('openedPostToken',target)
+                self.assertEqual(target['engagementOpenedVia'],'view_in_group')
+                self.assertEqual(target['engagementStatus'],'done')
+                await service.engage_approved(post,target)
+                self.assertEqual(len(browser.calls),2)
+            finally:store.close()
+
     async def test_link_resolution_failure_waits_without_starting_comment_then_recovers(self):
         class Browser:
             ready=False
@@ -12,7 +39,7 @@ class EngagementTests(unittest.IsolatedAsyncioTestCase):
             async def call(self,action,**kwargs):
                 self.calls.append(action)
                 if action=='resolvePostLink':
-                    return {'data':{'status':'resolved','postUrl':'https://www.facebook.com/groups/123/posts/45/'}} if self.ready else {'data':{'status':'blocked','reason':'No timestamp yet'}}
+                    return {'data':{'status':'resolved','binding':'send_time','postUrl':'https://www.facebook.com/groups/123/posts/45/'}} if self.ready else {'data':{'status':'blocked','reason':'No timestamp yet'}}
                 return {'data':{'status':'done'}}
         with tempfile.TemporaryDirectory() as folder:
             store=Store(folder)
@@ -37,7 +64,7 @@ class EngagementTests(unittest.IsolatedAsyncioTestCase):
                 self.calls+=1
                 self.request=kwargs
                 if action == 'resolvePostLink':
-                    return {'data':{'status':'resolved','postUrl':'https://www.facebook.com/groups/123/posts/45/'}}
+                    return {'data':{'status':'resolved','binding':'send_time','postUrl':'https://www.facebook.com/groups/123/posts/45/'}}
                 self.assert_saved = store.db.execute('SELECT payload FROM posts WHERE id=?', ('test',)).fetchone()[0]
                 return {'data':{'status':'done'}}
         with tempfile.TemporaryDirectory() as folder:
@@ -73,7 +100,7 @@ class EngagementTests(unittest.IsolatedAsyncioTestCase):
             store=Store(folder)
             try:
                 browser=Browser();service=Service(store,browser)
-                target={'url':'https://www.facebook.com/groups/123/','status':'submitted','facebookApproval':'approved','approvalCheckStatus':'approved','facebookApprovalSource':'mcp_observation','facebookPostUrl':'https://www.facebook.com/groups/123/posts/45/'}
+                target={'url':'https://www.facebook.com/groups/123/','status':'submitted','facebookApproval':'approved','approvalCheckStatus':'approved','facebookApprovalSource':'mcp_observation','facebookPostBinding':'send_time','facebookPostUrl':'https://www.facebook.com/groups/123/posts/45/'}
                 post={'id':'test','caption':'content','targets':[target]}
                 store.posts.append(post)
                 await service.engage_approved(post,target)

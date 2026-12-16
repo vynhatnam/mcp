@@ -64,6 +64,7 @@ class ReadOnlyCheckTests(unittest.IsolatedAsyncioTestCase):
             async def call(self,action,**kwargs):
                 self.calls.append(action)
                 if self.fail:raise ValueError('Login required')
+                if action=='resolvePostLink':return {'data':{'status':'resolved','binding':'send_time','postUrl':'https://www.facebook.com/groups/123/posts/45/'}}
                 return {'data':{'status':'approved','postUrl':'https://www.facebook.com/groups/123/posts/45/','reason':'matched'}}
         with tempfile.TemporaryDirectory() as folder:
             store=Store(folder)
@@ -74,7 +75,7 @@ class ReadOnlyCheckTests(unittest.IsolatedAsyncioTestCase):
                 browser.fail=True;await service.check_approval('check',target['url'])
                 self.assertIsNotNone(group_blocker(store.posts,target['url']));self.assertFalse(service.browser_busy)
                 browser.fail=False;await service.check_approval('check',target['url'])
-                self.assertIsNone(group_blocker(store.posts,target['url']));self.assertEqual(browser.calls,['checkApproval','checkApproval','engagePost'])
+                self.assertIsNone(group_blocker(store.posts,target['url']));self.assertEqual(browser.calls,['checkApproval','checkApproval','resolvePostLink','engagePost'])
                 service.queue.update(running=True)
                 with self.assertRaises(ValueError):await service.check_approval('check',target['url'])
             finally:store.close()

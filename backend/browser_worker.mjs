@@ -5,6 +5,8 @@ import { resultData } from './moderation.mjs';
 import { checkApproval } from './check-approval.mjs';
 import { engagePost } from './engagement.mjs';
 import { resolvePostLink } from './post-link.mjs';
+import { randomUUID } from 'node:crypto';
+let openedPostContext=null;
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const { browserTool, closeBrowser } = createMcpClient({ headless: process.argv.includes('--headless'), isolated: process.argv.includes('--isolated') });
 for (const signal of ['SIGTERM','SIGINT']) process.on(signal, () => { closeBrowser(); process.exit(0); });
@@ -12,6 +14,7 @@ for await (const line of input) {
   let request;
   try {
     request = JSON.parse(line);
+    if(request.action!=='engagePost')openedPostContext=null;
     let data;
     if (request.action === 'diagnostic') {
       await browserTool('browser_navigate', { url: 'about:blank' });
@@ -52,13 +55,20 @@ for await (const line of input) {
       } catch { data={status:'unknown',reason:'Đã gửi nhưng chưa đọc được link/trạng thái bài. Nhóm vẫn khóa.'}; }
     }
     else if (request.action === 'checkApproval') {
-      data=await checkApproval(browserTool,{caption:request.caption,groupUrl:request.url,attemptedAt:request.attemptedAt,postUrl:request.postUrl});
+      data=await checkApproval(browserTool,{caption:request.caption,groupUrl:request.url,attemptedAt:request.attemptedAt,submittedAt:request.submittedAt,postUrl:request.postUrl});
     }
     else if (request.action === 'resolvePostLink') {
       data=await resolvePostLink(browserTool,request);
+      if(data.status==='opened'){
+        openedPostContext={token:randomUUID(),groupUrl:request.groupUrl,caption:request.caption,url:data.openedUrl};
+        data.openedPostToken=openedPostContext.token;
+      }
     }
     else if (request.action === 'engagePost') {
-      data=await engagePost(browserTool,request);
+      const context=openedPostContext;openedPostContext=null;
+      const useOpenedPost=Boolean(request.openedPostToken&&context?.token===request.openedPostToken&&context.groupUrl===request.groupUrl&&context.caption===request.caption);
+      if(request.openedPostToken&&!useOpenedPost)data={status:'blocked',reason:'Hộp bài đã thay đổi. Chờ mở lại đúng bài ở lượt quét tiếp theo.'};
+      else data=await engagePost(browserTool,{...request,useOpenedPost,openedUrl:useOpenedPost?context.url:null});
     }
     else throw new Error('Unknown browser action');
     process.stdout.write(JSON.stringify({ id: request.id, ok: true, data }) + '\n');

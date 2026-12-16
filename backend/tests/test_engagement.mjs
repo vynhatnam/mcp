@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { engagePost, interactionCode, FOLLOWUP_COMMENT } from '../engagement.mjs';
-import { resolvePostLink, canonicalPostUrl } from '../post-link.mjs';
+import { resolvePostLink, canonicalPostUrl, findPostLink } from '../post-link.mjs';
 
 test('No write tool call without exact verified post identity',async()=>{
   const input={groupUrl:'https://www.facebook.com/groups/123/',postUrl:'https://www.facebook.com/groups/123/posts/45/',caption:'Content'};
@@ -22,6 +22,43 @@ test('Canonical permalink parsing accepts post links only in the intended group'
   for(const value of ['https://evil.test/groups/123/posts/45/','https://www.facebook.com/groups/999/posts/45/','https://www.facebook.com/groups/123/','javascript:alert(1)'])assert.equal(canonicalPostUrl(value,group),null);
 });
 
+test('View in group opens the exact post dialog and comments there even when URL does not change',async()=>{
+  const {chromium}=await import('playwright');
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const page=await browser.newPage();const visits=[];
+    await page.route('https://www.facebook.com/**',r=>r.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><main role="main"><section><h2>Long</h2><a href="#time" onclick="event.preventDefault();window.timestampClicked=true">21 phút</a><div dir="auto">Content</div><button onclick="openPost()">Xem trong nhóm</button></section><section><h2>Other</h2><div dir="auto">Different content</div><button onclick="throw Error('wrong card')">Xem trong nhóm</button></section></main><script>
+      function openPost(){
+        window.openedCount=(window.openedCount||0)+1;
+        const dialog=document.createElement('div');dialog.setAttribute('role','dialog');
+        dialog.innerHTML='<h2>Bài viết của Nhật Long</h2><article role="article"><h3>Long</h3><div dir="auto">Content<button>Ẩn bớt</button></div><button aria-pressed="true">Thích</button></article><div role="textbox" aria-label="Bình luận dưới tên Nhật Long" contenteditable="true"></div>';
+        const box=dialog.querySelector('[role=textbox]');
+        box.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();const p=document.createElement('p');p.textContent=box.textContent;box.textContent='';dialog.append(p);window.sentCount=(window.sentCount||0)+1;}};
+        document.body.append(dialog);
+      }
+    </script>`}));
+    const tool=async(name,args)=>{
+      if(name==='browser_navigate'){visits.push(args.url);await page.goto(args.url);return {content:[]};}
+      const data=await (0,eval)('('+args.code+')')(page);
+      return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
+    };
+    const input={groupUrl:'https://www.facebook.com/groups/123/',caption:'Content',verifiedPosted:true,attemptedAt:new Date(Date.now()-21*60000).toISOString()};
+    const result=await resolvePostLink(tool,input);
+    assert.equal(result.status,'opened');
+    assert.equal(result.postUrl,undefined);
+    assert.equal(await page.evaluate(()=>window.timestampClicked),undefined);
+    assert.equal(await page.getByRole('dialog').count(),1);
+    const openedInput={...input,useOpenedPost:true,openedUrl:result.openedUrl};
+    assert.equal((await engagePost(tool,openedInput)).status,'done');
+    assert.equal((await engagePost(tool,openedInput)).comment,'already_present');
+    assert.deepEqual(visits,['https://www.facebook.com/groups/123/my_posted_content/']);
+    assert.deepEqual(await page.evaluate(()=>({opened:window.openedCount,sent:window.sentCount})),{opened:1,sent:1});
+    await page.getByRole('dialog').evaluate(el=>el.remove());
+    assert.equal((await engagePost(tool,openedInput)).status,'blocked');
+    assert.equal(await page.evaluate(()=>window.sentCount),1);
+  }finally{await browser.close();}
+});
+
 test('Timestamp of the matching post can reveal permalink; absent links never trigger comments',async()=>{
   const {chromium}=await import('playwright');
   const browser=await chromium.launch({channel:'msedge',headless:true});
@@ -34,7 +71,7 @@ test('Timestamp of the matching post can reveal permalink; absent links never tr
       const data=await (0,eval)('('+args.code+')')(page);
       return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
     };
-    const input={groupUrl:'https://www.facebook.com/groups/123/',caption:'Content',verifiedPosted:true};
+    const input={groupUrl:'https://www.facebook.com/groups/123/',caption:'Content',verifiedPosted:true,attemptedAt:new Date(Date.now()-21*60000).toISOString()};
     assert.equal((await resolvePostLink(tool,input)).postUrl,'https://www.facebook.com/groups/123/posts/45/');
     timestamp=false;
     assert.equal((await resolvePostLink(tool,input)).status,'blocked');
@@ -47,11 +84,11 @@ test('Resolves and opens exact permalink before commenting, without another mode
   const browser=await chromium.launch({channel:'msedge',headless:true});
   try{
     const page=await browser.newPage();const visits=[];
-    const input={groupUrl:'https://www.facebook.com/groups/123/',caption:'Content',verifiedPosted:true};
+    const input={groupUrl:'https://www.facebook.com/groups/123/',caption:'Content',verifiedPosted:true,attemptedAt:new Date(Date.now()-21*60000).toISOString()};
     await page.route('https://www.facebook.com/**',r=>r.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><main role="main"><section><h2>My post</h2><a href="https://www.facebook.com/groups/123/permalink/45/?ref=share">21 phút</a><div dir="auto">Content</div><button onclick="this.textContent='Bỏ thích'">Thích</button><input aria-label="Viết bình luận" onkeydown="if(event.key==='Enter'){const p=document.createElement('p');p.textContent=this.value;this.after(p);this.value=''}"></section></main>`}));
     const tool=async(name,args)=>{
       if(name==='browser_navigate'){visits.push(args.url);await page.goto(args.url);return {content:[]};}
-      assert.ok(!args.code.includes('inspectPage')&&!args.code.includes('time[datetime]'));
+      assert.ok(!args.code.includes('inspectPage'));
       const data=await (0,eval)('('+args.code+')')(page);
       return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
     };
@@ -61,6 +98,30 @@ test('Resolves and opens exact permalink before commenting, without another mode
     assert.equal((await engagePost(tool,{...input,postUrl:resolved.postUrl})).status,'done');
     assert.deepEqual(visits,['https://www.facebook.com/groups/123/my_posted_content/','https://www.facebook.com/groups/123/posts/45/']);
     assert.equal(await page.getByText(FOLLOWUP_COMMENT,{exact:true}).count(),1);
+  }finally{await browser.close();}
+});
+
+test('Old identical content is rejected; only the matching send timestamp selects View in group',async()=>{
+  const {chromium}=await import('playwright');
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const page=await browser.newPage();let html='';
+    await page.route('https://www.facebook.com/**',r=>r.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><main role="main">'+html+'</main>'}));
+    const sent=new Date(Date.now()-51*60000).toISOString();
+    const old=new Date(Date.now()-7*86400000).toISOString();
+    const card=(id,time)=>`<section id="${id}"><h2>Long</h2>${time?`<time datetime="${time}"></time>`:''}<div dir="auto">Content</div><button>Xem trong nhóm</button></section>`;
+    const input={groupUrl:'https://www.facebook.com/groups/123/',caption:'Content',attemptedAt:sent,submittedAt:sent};
+    const read=async content=>{html=content;await page.goto(input.groupUrl+'my_posted_content/');return page.evaluate(findPostLink,input);};
+    assert.equal((await read(card('old',old)+card('new',sent))).matchesSendTime,true);
+    assert.equal(await page.locator('#new [data-recruit-view-group="true"]').count(),1);
+    assert.equal(await page.locator('#old [data-recruit-view-group]').count(),0);
+    assert.equal((await read(card('old',old))).status,'blocked');
+    assert.equal((await read(card('missing',null))).status,'blocked');
+    assert.equal((await read(card('one',sent)+card('two',sent))).status,'blocked');
+    assert.equal((await page.evaluate(findPostLink,{...input,attemptedAt:null})).status,'blocked');
+    html='<section><h2>Long</h2><a href="#time">1 giờ</a><div dir="auto">Content</div><button>Xem trong nhóm</button></section>';
+    await page.goto(input.groupUrl+'my_posted_content/');
+    assert.equal((await page.evaluate(findPostLink,{...input,attemptedAt:new Date(Date.now()-61*60000).toISOString(),submittedAt:null})).status,'blocked');
   }finally{await browser.close();}
 });
 

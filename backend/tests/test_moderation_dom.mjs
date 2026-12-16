@@ -51,7 +51,8 @@ test('Read workflow visits all four categories even after finding pending conten
   const tool=async(name,args)=>{
     if(name==='browser_navigate'){visits.push(args.url);return {content:[]};}
     let data;
-    if(args.code.includes('({ url: page.url() })'))data={url:input.authorUrl};
+    if(args.code.includes('function findPostLink'))data={};
+    else if(args.code.includes('({ url: page.url() })'))data={url:input.authorUrl};
     else if(args.code.includes('await page.evaluate'))data=++reads===1?{status:'pending',evidence:'own_content_pending',groupUrl:input.groupUrl}:{status:'unknown'};
     else data='Read-only expansion';
     return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
@@ -63,7 +64,7 @@ test('Read workflow checks declined content when pending view has no matching po
   const visits=[];let reads=0;
   const tool=async(name,args)=>{
     if(name==='browser_navigate'){visits.push(args.url);return {content:[]};}
-    const data=args.code.includes('({ url: page.url() })')?{url:input.authorUrl}:args.code.includes('await page.evaluate')?(++reads===3?{status:'rejected',evidence:'own_content_rejected',groupUrl:input.groupUrl}:{status:'unknown'}):'expanded';
+    const data=args.code.includes('function findPostLink')?{}:args.code.includes('({ url: page.url() })')?{url:input.authorUrl}:args.code.includes('await page.evaluate')?(++reads===3?{status:'rejected',evidence:'own_content_rejected',groupUrl:input.groupUrl}:{status:'unknown'}):'expanded';
     return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
   };
   assert.equal((await checkApproval(tool,input)).status,'rejected');
@@ -74,7 +75,7 @@ test('Matching content across categories is ambiguous rather than approved',asyn
   let reads=0;
   const tool=async(name,args)=>{
     if(name==='browser_navigate')return {content:[]};
-    const data=args.code.includes('({ url: page.url() })')?{url:input.authorUrl}:args.code.includes('await page.evaluate')?(++reads<=2?{status:reads===1?'pending':'approved'}:{status:'unknown'}):'expanded';
+    const data=args.code.includes('function findPostLink')?{matchesSendTime:true}:args.code.includes('({ url: page.url() })')?{url:input.authorUrl}:args.code.includes('await page.evaluate')?(++reads<=2?{status:reads===1?'pending':'approved'}:{status:'unknown'}):'expanded';
     return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
   };
   assert.equal((await checkApproval(tool,input)).status,'unknown');

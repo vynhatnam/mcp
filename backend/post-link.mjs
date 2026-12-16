@@ -28,7 +28,27 @@ export async function resolvePostLink(browserTool,input){
     return 'Expanded posted content';
   }`});
   const candidate=resultData(await browserTool('browser_run_code',{code:resolveLinkCode(input)}));
-  if(candidate.postUrl)return candidate;
+  if(!candidate.matchesSendTime)return {status:'blocked',reason:candidate.reason||'Chưa xác định được bài thuộc đúng lượt gửi mới. Không mở bài cũ.'};
+  if(candidate.viewInGroup){
+    const opened=resultData(await browserTool('browser_run_code',{code:`async(page)=>{
+      const button=page.locator('[data-recruit-view-group="true"]');
+      if(await button.count()!==1)return {opened:false};
+      await button.click({timeout:5000});
+      await page.getByRole('dialog').last().waitFor({state:'visible',timeout:5000}).catch(()=>{});
+      const more=page.getByRole('dialog').last().getByRole('button',{name:/^(See more|Xem thêm)$/i});
+      for(let i=0;i<6 && await more.count();i++){
+        if(!await more.first().isVisible())break;
+        try{await more.first().click({timeout:2000});}catch{break;}
+      }
+      return await page.evaluate(${markOpenedDialog.toString()},${JSON.stringify(input)});
+    }`}));
+    const links=[...new Set([opened.url,...(opened.links||[])].map(url=>canonicalPostUrl(url,input.groupUrl)).filter(Boolean))];
+    if(links.length>1)return {status:'blocked',reason:'Hộp bài viết có nhiều mã bài; chưa bình luận.'};
+    if(opened.opened)return {status:'opened',binding:'send_time',openedUrl:opened.url,...(links.length?{postUrl:links[0]}:{})};
+    if(links.length===1)return {status:'resolved',binding:'send_time',postUrl:links[0]};
+    return {status:'blocked',reason:'Đã bấm Xem trong nhóm nhưng chưa xác định được đúng hộp bài viết để bình luận.'};
+  }
+  if(candidate.postUrl)return {...candidate,binding:'send_time'};
   if(!candidate.timestamp)return {status:'blocked',reason:candidate.reason||'Chưa tìm thấy permalink của đúng bài. Sẽ thử lấy link ở lượt quét sau.'};
   // Only the timestamp link of the unique matching post is allowed here.
   const opened=resultData(await browserTool('browser_run_code',{code:`async(page)=>{
@@ -39,7 +59,7 @@ export async function resolvePostLink(browserTool,input){
     return {url:page.url()};
   }`}));
   const postUrl=canonicalPostUrl(opened.url,input.groupUrl);
-  return postUrl?{status:'resolved',postUrl}:{status:'blocked',reason:'Đã mở thời điểm đăng nhưng Facebook chưa cung cấp link bài chính xác. Chưa gửi bình luận.'};
+  return postUrl?{status:'resolved',binding:'send_time',postUrl}:{status:'blocked',reason:'Đã mở thời điểm đăng nhưng Facebook chưa cung cấp link bài chính xác. Chưa gửi bình luận.'};
 }
 
 export function resolveLinkCode(input){
@@ -54,15 +74,45 @@ export function findPostLink(input){
   if(location.origin!=='https://www.facebook.com'||location.pathname.replace(/\/$/,'')!==own.pathname.replace(/\/$/,''))return {status:'blocked',reason:'Chưa ở mục Đã đăng của đúng nhóm.'};
   const visible=e=>e.getClientRects().length>0;
   document.querySelectorAll('[data-recruit-post-time]').forEach(e=>e.removeAttribute('data-recruit-post-time'));
+  document.querySelectorAll('[data-recruit-view-group]').forEach(e=>e.removeAttribute('data-recruit-view-group'));
   const matches=[...document.querySelectorAll('[role="main"] [data-ad-preview="message"], [role="main"] [data-ad-comet-preview="message"], [role="main"] [dir="auto"]')].filter(visible).filter(e=>norm(read(e))===norm(input.caption));
   const messages=matches.filter(e=>!matches.some(other=>other!==e&&e.contains(other)));
-  if(messages.length!==1)return {status:'blocked',reason:'Không tìm thấy duy nhất đầy đủ nội dung bài để lấy link.'};
-  const message=messages[0];
-  let card=message.closest('[role="article"]');
-  if(!card)for(let e=message.parentElement;e&&e.getAttribute('role')!=='main';e=e.parentElement){
-    if(e.querySelector('h2,h3,[role="heading"]')){card=e;break;}
+  const attempt=Date.parse(input.attemptedAt);
+  if(!Number.isFinite(attempt))return {status:'blocked',reason:'Thiếu thời điểm gửi của bài. Không tự chọn bài cũ hoặc bài mới nhất bất kỳ.'};
+  const submitted=Date.parse(input.submittedAt);
+  const lower=attempt-120000, upper=(Number.isFinite(submitted)?Math.min(submitted,attempt+600000):attempt+600000)+120000;
+  const eligible=[];
+  for(const message of messages){
+    let card=message.closest('[role="article"]');
+    if(!card)for(let e=message.parentElement;e&&e.getAttribute('role')!=='main';e=e.parentElement){
+      if(e.querySelector('h2,h3,[role="heading"]')){card=e;break;}
+    }
+    if(!card)continue;
+    const outsideBody=e=>!message.contains(e)&&(!e.closest('[role="article"]')||e.closest('[role="article"]')===card);
+    const machine=[...card.querySelectorAll('time[datetime],abbr[data-utime],[data-utime]')].filter(outsideBody).map(e=>e.hasAttribute('data-utime')?Number(e.getAttribute('data-utime'))*1000:Date.parse(e.getAttribute('datetime'))).filter(Number.isFinite);
+    let matchesTime=machine.some(stamp=>stamp>=lower&&stamp<=upper);
+    if(!machine.length){
+      const times=[...card.querySelectorAll('a[href]')].filter(visible).filter(outsideBody);
+      matchesTime=times.some(e=>{
+        const text=norm(e.innerText||e.getAttribute('aria-label')).toLowerCase();
+        let unit, amount;
+        if(/^(vừa xong|just now)$/.test(text)){unit=60000;amount=0;}
+        else{
+          const match=text.match(/^(\d+)\s*(giây|phút|giờ|ngày|tuần|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|[smhdw])(?:\b|\s|,|$)/u);
+          if(!match)return false;
+          amount=Number(match[1]);const label=match[2];
+          unit=/^(giây|sec|s$)/.test(label)?1000:/^(phút|min|m$)/.test(label)?60000:/^(giờ|hour|hr|h$)/.test(label)?3600000:/^(ngày|day|d$)/.test(label)?86400000:604800000;
+        }
+        // Hour/day buckets are too broad to distinguish an older duplicate.
+        if(unit>60000)return false;
+        const latest=Date.now()-amount*unit, earliest=latest-unit;
+        return latest>=lower&&earliest<=upper;
+      });
+    }
+    if(matchesTime&&!eligible.some(item=>item.card===card))eligible.push({card,message});
   }
-  if(!card)return {status:'blocked',reason:'Chưa xác định được thẻ bài để lấy link.'};
+  if(eligible.length!==1)return {status:'blocked',reason:eligible.length>1?'Có nhiều bài cùng nội dung và thời điểm gần nhau; không đoán bài để bình luận.':'Chưa tìm thấy bài khớp cả nội dung và thời điểm của lượt gửi mới. Không mở bài cũ.'};
+  const {card,message}=eligible[0];
   const links=[...card.querySelectorAll('a[href]')].filter(visible).filter(a=>!message.contains(a));
   const urls=links.map(a=>{
     try{
@@ -74,13 +124,29 @@ export function findPostLink(input){
     }catch{return null;}
   }).filter(Boolean);
   const unique=[...new Set(urls)];
-  if(unique.length===1)return {status:'resolved',postUrl:unique[0]};
   if(unique.length>1)return {status:'blocked',reason:'Thẻ bài có nhiều mã bài khác nhau; không đoán link để bình luận.'};
+  const view=[...card.querySelectorAll('button,[role="button"],a[href]')].filter(visible).filter(e=>/^(Xem trong nhóm|View in group)$/i.test(norm(e.innerText||e.getAttribute('aria-label'))));
+  if(view.length===1){view[0].setAttribute('data-recruit-view-group','true');return {viewInGroup:true,matchesSendTime:true};}
+  if(unique.length===1)return {status:'resolved',postUrl:unique[0],matchesSendTime:true};
   const timestamps=links.filter(a=>{
     const u=new URL(a.href);const p=u.pathname.split('/').filter(Boolean);
     return u.origin==='https://www.facebook.com'&&p[0]==='groups'&&p[1]===group&&
       (a.querySelector('time,abbr,[data-utime]')||/^\d+\s*(phút|giờ|ngày|tuần|tháng|năm|min|hr|hour|day|week|month|year|m\b|h\b|d\b)/i.test(norm(a.innerText||a.getAttribute('aria-label'))));
   });
-  if(timestamps.length===1){timestamps[0].setAttribute('data-recruit-post-time','true');return {timestamp:true};}
+  if(timestamps.length===1){timestamps[0].setAttribute('data-recruit-post-time','true');return {timestamp:true,matchesSendTime:true};}
   return {status:'blocked',reason:'Chưa đọc được link hoặc thời điểm đăng duy nhất của đúng bài.'};
+}
+
+export function markOpenedDialog(input){
+  const norm=v=>String(v||'').normalize('NFC').replace(/\s+/g,' ').trim();
+  const read=n=>n.nodeType===3?n.textContent:n.tagName==='IMG'?(n.getAttribute('alt')||''):n.tagName==='BR'?' ':n.tagName==='BUTTON'||n.getAttribute?.('role')==='button'?'':[...n.childNodes].map(read).join(['DIV','P','LI'].includes(n.tagName)?' ':'');
+  document.querySelectorAll('[data-recruit-opened-post]').forEach(e=>e.removeAttribute('data-recruit-opened-post'));
+  const group=new URL(input.groupUrl).pathname.split('/')[2];
+  if(location.origin!=='https://www.facebook.com'||location.pathname.split('/')[2]!==group)return {opened:false,url:location.href};
+  const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(d=>d.getClientRects().length&&[...d.querySelectorAll('[data-ad-preview="message"],[data-ad-comet-preview="message"],[dir="auto"]')].some(e=>e.getClientRects().length&&norm(read(e))===norm(input.caption)));
+  if(dialogs.length!==1)return {opened:false,url:location.href};
+  const dialog=dialogs[0];
+  dialog.setAttribute('data-recruit-opened-post','true');
+  const messages=[...dialog.querySelectorAll('[data-ad-preview="message"],[data-ad-comet-preview="message"],[dir="auto"]')].filter(e=>norm(read(e))===norm(input.caption));
+  return {opened:true,url:location.href,links:[...dialog.querySelectorAll('a[href]')].filter(a=>!messages.some(m=>m.contains(a))).map(a=>a.href)};
 }

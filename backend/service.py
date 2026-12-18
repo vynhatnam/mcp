@@ -142,11 +142,12 @@ class Service:
                 click_possible = True
                 self.queue["message"] = "Đang gửi bản đã duyệt."
             result = await self.browser.call("publish", post=copy.deepcopy(post), url=target["url"])
+            observation = result.get('data') if isinstance(result, dict) else None
             async with self.lock:
                 previous_approval = target.get('facebookApproval')
                 target.update(status="submitted", submittedAt=datetime.now(timezone.utc).isoformat(), facebookApproval='pending')
-                if isinstance(result, dict) and isinstance(result.get('data'), dict):
-                    apply_observation(target, result['data'])
+                if isinstance(observation, dict):
+                    apply_observation(target, observation)
                 if all(t["status"] == "submitted" for t in post["targets"]):
                     post.update(status="published", publishedAt=datetime.now(timezone.utc).isoformat())
                     self.stop("Đã gửi hết danh sách. Bài có thể đang chờ quản trị viên duyệt.")
@@ -212,7 +213,7 @@ class Service:
             return
         # Also resume one verified legacy post that never reached the action step.
         target.update(engagementTriggeredAt=now_iso(), engagementTriggeredFrom=previous_approval or 'unverified', engagementSelection='first_posted', engagementStatus='queued',
-                      engagementNote='Đã chuyển Đã đăng thành công. Đang mở nhóm → Đã đăng → bài đầu tiên → Xem trong nhóm.')
+                      engagementNote='Đã đăng thành công. Đang mở bài đầu tiên trong mục Đã đăng theo thứ tự Mới nhất trước.')
 
     async def engage_approved(self, post, target):
         # Caller holds the service lock. Persist intent before any browser write.

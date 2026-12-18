@@ -14,6 +14,9 @@ export async function engagePost(browserTool, input) {
   }
   const destination=input.postUrl;
   if(!input.useOpenedPost)await browserTool('browser_navigate',{url:destination});
+  if(input.useOpenedPost&&input.useFirstPostedDialog){
+    return resultData(await browserTool('browser_run_code',{code:interactionCode(input)}));
+  }
   await browserTool('browser_run_code',{code:`async(page) => {
     const scope=${input.useOpenedPost?"page.locator('[data-recruit-opened-post=\"true\"]')":"page.getByRole('main')"};
     const buttons=scope.getByRole('button',{name:/^(See more|Xem thêm)$/i});
@@ -30,13 +33,24 @@ export function interactionCode(input) {
   return `async(page) => {
     const expected=${JSON.stringify(input.useOpenedPost?input.openedUrl:input.postUrl||new URL('my_posted_content/',input.groupUrl).href)};
     if(new URL(page.url()).origin!=='https://www.facebook.com'||new URL(page.url()).pathname.replace(/\\/$/,'')!==new URL(expected).pathname.replace(/\\/$/,''))return {status:'blocked',reason:'Trang không khớp bài/mục Đã đăng vừa xác minh.'};
-    await page.evaluate(({caption,opened})=>{
+    await page.evaluate(({caption,opened,firstPosted})=>{
       const norm=s=>String(s||'').normalize('NFC').replace(/\\s+/g,' ').trim();
       const read=n=>{if(n.nodeType===3)return n.textContent;if(n.tagName==='BUTTON'||n.getAttribute?.('role')==='button')return '';if(n.tagName==='IMG')return n.getAttribute('alt')||'';if(!n.childNodes)return n.innerText||'';const text=[...n.childNodes].map(read).join('');return /^(DIV|P|BR|LI)$/.test(n.tagName)?' '+text+' ':text;};
       document.querySelectorAll('[data-recruit-followup]').forEach(el=>el.removeAttribute('data-recruit-followup'));
       document.querySelectorAll('[data-recruit-comment-dialog]').forEach(el=>el.removeAttribute('data-recruit-comment-dialog'));
       const scopes=document.querySelectorAll('[data-recruit-opened-post="true"]');
       if(opened&&scopes.length!==1)return;
+      if(opened&&firstPosted){
+        const dialog=scopes[0];
+        if(!dialog.getClientRects().length)return;
+        dialog.setAttribute('data-recruit-comment-dialog','true');
+        const post=[...dialog.querySelectorAll('[role="article"]')].find(article=>
+          article.getClientRects().length &&
+          [...article.querySelectorAll('button,[role="button"]')].some(button=>
+            /^(Like|Thích|Unlike|Bỏ thích|Remove Like|Gỡ cảm xúc Thích)$/i.test(norm(button.getAttribute('aria-label')||button.innerText))));
+        (post||dialog).setAttribute('data-recruit-followup','true');
+        return;
+      }
       const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(d=>d.getClientRects().length&&[...d.querySelectorAll('[data-ad-preview="message"],[data-ad-comet-preview="message"],[dir="auto"]')].some(e=>norm(read(e))===norm(caption)));
       if(!opened&&dialogs.length>1)return;
       const scope=opened?scopes[0]:dialogs[0]||document;
@@ -56,7 +70,7 @@ export function interactionCode(input) {
         }
       }
       if(matched.size===1)[...matched][0].setAttribute('data-recruit-followup','true');
-    },${JSON.stringify({caption:input.caption,opened:Boolean(input.useOpenedPost)})});
+    },${JSON.stringify({caption:input.caption,opened:Boolean(input.useOpenedPost),firstPosted:Boolean(input.useFirstPostedDialog)})});
     const articles=page.locator('[data-recruit-followup="true"]');
     if(await articles.count()!==1)return {status:'blocked',reason:'Chưa tìm thấy duy nhất đầy đủ nội dung bài trong đúng mục Đã đăng.'};
     const article=articles.first();

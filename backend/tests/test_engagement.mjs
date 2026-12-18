@@ -16,7 +16,7 @@ test('Fragmented inline text and block paragraphs match consistently in stats an
   }finally{await browser.close();}
 });
 
-test('Delayed See more replaces the first card, then fragmented caption opens and comments successfully',async()=>{
+test('First posted card opens and comments without expanding its caption',async()=>{
   const {chromium}=await import('playwright');const browser=await chromium.launch({channel:'msedge',headless:true});
   try{
     const page=await browser.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
@@ -34,8 +34,8 @@ test('Delayed See more replaces the first card, then fragmented caption opens an
     };
     const input={groupUrl:'https://www.facebook.com/groups/123/',caption,verifiedPosted:true,selectionMode:'first_posted'};
     const opened=await resolvePostLink(tool,input);
-    assert.equal(opened.status,'opened',JSON.stringify({opened,errors,expanded:await page.evaluate(()=>window.expanded)}));assert.equal(await page.evaluate(()=>window.expanded),true);
-    assert.equal((await engagePost(tool,{...input,useOpenedPost:true,openedUrl:opened.openedUrl})).status,'done');
+    assert.equal(opened.status,'opened',JSON.stringify({opened,errors,expanded:await page.evaluate(()=>window.expanded)}));assert.equal(await page.evaluate(()=>window.expanded),undefined);
+    assert.equal((await engagePost(tool,{...input,useOpenedPost:true,useFirstPostedDialog:true,openedUrl:opened.openedUrl})).status,'done');
     assert.deepEqual(await page.evaluate(()=>({opened:window.openedCount,likes:window.likes,comments:window.comments})),{opened:1,likes:1,comments:1});
   }finally{await browser.close();}
 });
@@ -74,12 +74,13 @@ test('Approved event opens group then posted, sorts newest, opens first card and
     assert.equal(opened.status,'opened');assert.equal(opened.binding,'first_posted');
     assert.equal(await page.evaluate(()=>window.clicked),'new');
     assert.deepEqual(visits,[input.groupUrl,input.groupUrl+'my_posted_content/']);
-    assert.equal((await engagePost(tool,{...input,useOpenedPost:true,openedUrl:opened.openedUrl})).status,'done');
+    assert.equal((await engagePost(tool,{...input,useOpenedPost:true,useFirstPostedDialog:true,openedUrl:opened.openedUrl})).status,'done');
     assert.equal(await page.evaluate(()=>window.comments),1);
     wrongFirst=true;
-    assert.equal((await resolvePostLink(tool,input)).status,'blocked');
-    assert.equal(await page.evaluate(()=>window.clicked),undefined);
-    assert.equal(await page.locator('#old [data-recruit-view-group]').count(),0);
+    const reopened=await resolvePostLink(tool,input);
+    assert.equal(reopened.status,'opened');
+    assert.equal(await page.evaluate(()=>window.clicked),'new');
+    assert.equal((await engagePost(tool,{...input,caption:'Different saved caption',useOpenedPost:true,useFirstPostedDialog:true,openedUrl:reopened.openedUrl})).status,'done');
   }finally{await browser.close();}
 });
 

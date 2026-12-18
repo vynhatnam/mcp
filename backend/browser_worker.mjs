@@ -60,15 +60,15 @@ for await (const line of input) {
     else if (request.action === 'resolvePostLink') {
       data=await resolvePostLink(browserTool,request);
       if(data.status==='opened'){
-        openedPostContext={token:randomUUID(),groupUrl:request.groupUrl,caption:request.caption,url:data.openedUrl};
+        openedPostContext={token:randomUUID(),groupUrl:request.groupUrl,caption:request.caption,url:data.openedUrl,binding:data.binding};
         data.openedPostToken=openedPostContext.token;
       }
     }
     else if (request.action === 'engagePost') {
       const context=openedPostContext;openedPostContext=null;
-      const useOpenedPost=Boolean(request.openedPostToken&&context?.token===request.openedPostToken&&context.groupUrl===request.groupUrl&&context.caption===request.caption);
+      const useOpenedPost=Boolean(request.openedPostToken&&context?.token===request.openedPostToken&&context.groupUrl===request.groupUrl&&(context.binding==='first_posted'||context.caption===request.caption));
       if(request.openedPostToken&&!useOpenedPost)data={status:'blocked',reason:'Hộp bài đã thay đổi. Chờ mở lại đúng bài ở lượt quét tiếp theo.'};
-      else data=await engagePost(browserTool,{...request,useOpenedPost,openedUrl:useOpenedPost?context.url:null});
+      else data=await engagePost(browserTool,{...request,useOpenedPost,openedUrl:useOpenedPost?context.url:null,useFirstPostedDialog:useOpenedPost&&context.binding==='first_posted'});
     }
     else throw new Error('Unknown browser action');
     process.stdout.write(JSON.stringify({ id: request.id, ok: true, data }) + '\n');

@@ -41,34 +41,28 @@ export async function resolvePostLink(browserTool,input){
       await options.click({timeout:5000});return {ok:true};
     }`}));
     if(!order.ok)return {status:'blocked',reason:'Chưa xác nhận được thứ tự Mới nhất trước trong mục Đã đăng.'};
-    const marked=resultData(await browserTool('browser_run_code',{code:firstPostedCode({...input,markOnly:true})}));
-    if(!marked.firstPostedValid)return marked;
   }
   const expandCode=`async(page)=>{
-    const more=${first?"page.locator('[data-recruit-first-post=\"true\"]')":"page.getByRole('main').last()"}.getByRole('button',{name:/^(See more|Xem thêm)$/i});
+    const more=page.getByRole('main').last().getByRole('button',{name:/^(See more|Xem thêm)$/i});
     for(let i=0;i<12 && await more.count();i++){
       if(!await more.first().isVisible())break;
       try{await more.first().click({timeout:2000});}catch{break;}
     }
     return 'Expanded posted content';
   }`;
-  await browserTool('browser_run_code',{code:expandCode});
-  let candidate=resultData(await browserTool('browser_run_code',{code:first?firstPostedCode(input):resolveLinkCode(input)}));
-  if(first&&!candidate.firstPostedValid&&candidate.needsExpansion){
-    // React can replace the card after sorting/expanding. The inspection above
-    // marks the current first card again; expand that card, not a stale element.
-    await browserTool('browser_run_code',{code:expandCode});
-    candidate=resultData(await browserTool('browser_run_code',{code:firstPostedCode(input)}));
-  }
+  if(!first)await browserTool('browser_run_code',{code:expandCode});
+  const candidate=resultData(await browserTool('browser_run_code',{code:first?firstPostedCode(input):resolveLinkCode(input)}));
   if(!(first?candidate.firstPostedValid:candidate.matchesSendTime))return {status:'blocked',reason:candidate.reason||'Chưa xác định được đúng bài để mở.'};
   if(candidate.viewInGroup){
     const opened=resultData(await browserTool('browser_run_code',{code:`async(page)=>{
       const button=page.locator('[data-recruit-view-group="true"]');
       if(await button.count()!==1)return {opened:false};
+      if(${first}&&await page.locator('[role="dialog"]:visible').count())return {opened:false};
+      await button.scrollIntoViewIfNeeded({timeout:5000});
       await button.click({timeout:5000});
       await page.getByRole('dialog').last().waitFor({state:'visible',timeout:5000}).catch(()=>{});
       const more=page.getByRole('dialog').last().getByRole('button',{name:/^(See more|Xem thêm)$/i});
-      for(let i=0;i<6 && await more.count();i++){
+      for(let i=0;!${first}&&i<6 && await more.count();i++){
         if(!await more.first().isVisible())break;
         try{await more.first().click({timeout:2000});}catch{break;}
       }
@@ -77,7 +71,7 @@ export async function resolvePostLink(browserTool,input){
     const links=[...new Set([opened.url,...(opened.links||[])].map(url=>canonicalPostUrl(url,input.groupUrl)).filter(Boolean))];
     if(links.length>1)return {status:'blocked',reason:'Hộp bài viết có nhiều mã bài; chưa bình luận.'};
     if(opened.opened)return {status:'opened',binding,openedUrl:opened.url,...(links.length?{postUrl:links[0]}:{})};
-    if(links.length===1)return {status:'resolved',binding,postUrl:links[0]};
+    if(!first&&links.length===1)return {status:'resolved',binding,postUrl:links[0]};
     return {status:'blocked',reason:'Đã bấm Xem trong nhóm nhưng chưa xác định được đúng hộp bài viết để bình luận.'};
   }
   if(candidate.postUrl)return {...candidate,binding};
@@ -95,28 +89,25 @@ export async function resolvePostLink(browserTool,input){
 }
 
 export function firstPostedCode(input){return `async(page)=>{
-  ${input.markOnly?'':`await page.waitForFunction(input=>(${selectFirstPosted.toString()})(input).firstPostedValid===true,${JSON.stringify(input)},{timeout:3500}).catch(()=>{});`}
+  await page.waitForFunction(input=>(${selectFirstPosted.toString()})(input).firstPostedValid===true,${JSON.stringify(input)},{timeout:3500}).catch(()=>{});
   return await page.evaluate(${selectFirstPosted.toString()},${JSON.stringify(input)});
 }`;}
 
 export function selectFirstPosted(input){
   const norm=s=>String(s||'').normalize('NFC').replace(/\s+/g,' ').trim();
-  const read=n=>{if(n.nodeType===3)return n.textContent;if(n.tagName==='BUTTON'||n.getAttribute?.('role')==='button')return '';if(n.tagName==='IMG')return n.getAttribute('alt')||'';if(!n.childNodes)return n.innerText||'';const text=[...n.childNodes].map(read).join('');return /^(DIV|P|BR|LI)$/.test(n.tagName)?' '+text+' ':text;};
   const group=new URL(input.groupUrl);
   if(location.origin!==group.origin||location.pathname.replace(/\/$/,'')!==group.pathname+'my_posted_content')return {status:'blocked',reason:'Chưa ở mục Đã đăng của đúng nhóm.'};
-  document.querySelectorAll('[data-recruit-first-post]').forEach(e=>e.removeAttribute('data-recruit-first-post'));
   document.querySelectorAll('[data-recruit-view-group]').forEach(e=>e.removeAttribute('data-recruit-view-group'));
   const view=[...document.querySelectorAll('[role="main"] button,[role="main"] [role="button"],[role="main"] a[href]')].filter(e=>e.getClientRects().length&&/^(Xem trong nhóm|View in group)$/i.test(norm(e.innerText||e.getAttribute('aria-label'))))[0];
   if(!view)return {status:'blocked',reason:'Chưa thấy Xem trong nhóm ở bài đầu danh sách Đã đăng.'};
   let card=view.closest('[role="article"]');
   if(!card)for(let parent=view.parentElement;parent&&parent.getAttribute('role')!=='main';parent=parent.parentElement){if(parent.querySelector('h2,h3,[role="heading"]')&&parent.querySelector('[dir="auto"],[data-ad-preview="message"],[data-ad-comet-preview="message"]')){card=parent;break;}}
   if(!card)return {status:'blocked',reason:'Chưa xác định được thẻ bài đầu tiên.'};
-  card.setAttribute('data-recruit-first-post','true');
-  if(input.markOnly)return {firstPostedValid:true};
-  const bodies=[...card.querySelectorAll('[dir="auto"],[data-ad-preview="message"],[data-ad-comet-preview="message"]')].filter(e=>e.getClientRects().length);
-  const exact=bodies.some(e=>norm(read(e))===norm(input.caption)||norm(e.innerText)===norm(input.caption));
-  const needsExpansion=[...card.querySelectorAll('button,[role="button"]')].some(e=>e.getClientRects().length&&/^(Xem thêm|See more)$/i.test(norm(e.innerText||e.getAttribute('aria-label'))));
-  if(!exact)return {status:'blocked',needsExpansion,reason:needsExpansion?'Bài đầu tiên còn rút gọn; chưa đọc đủ nội dung để mở bình luận.':!bodies.length?'Chưa đọc được vùng nội dung bài đầu tiên.':'Bài đầu tiên không khớp nội dung bài vừa chuyển Đã đăng. Không chuyển sang bài cũ phía dưới.',diagnostics:{expectedChars:norm(input.caption).length,readChars:bodies.map(e=>norm(read(e)).length)}};
+  const earlierArticle=[...document.querySelectorAll('[role="main"] [role="article"]')].some(article=>
+    article.getClientRects().length && !article.contains(view) &&
+    (article.compareDocumentPosition(card)&Node.DOCUMENT_POSITION_FOLLOWING) &&
+    article.querySelector('[data-ad-preview="message"],[data-ad-comet-preview="message"],[dir="auto"]'));
+  if(earlierArticle)return {status:'blocked',reason:'Bài đầu tiên chưa có nút Xem trong nhóm.'};
   view.setAttribute('data-recruit-view-group','true');
   return {firstPostedValid:true,viewInGroup:true};
 }
@@ -202,6 +193,12 @@ export function markOpenedDialog(input){
   document.querySelectorAll('[data-recruit-opened-post]').forEach(e=>e.removeAttribute('data-recruit-opened-post'));
   const group=new URL(input.groupUrl).pathname.split('/')[2];
   if(location.origin!=='https://www.facebook.com'||location.pathname.split('/')[2]!==group)return {opened:false,url:location.href};
+  if(input.selectionMode==='first_posted'){
+    const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(dialog=>dialog.getClientRects().length);
+    if(dialogs.length!==1)return {opened:false,url:location.href};
+    dialogs[0].setAttribute('data-recruit-opened-post','true');
+    return {opened:true,url:location.href};
+  }
   const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(d=>d.getClientRects().length&&[...d.querySelectorAll('[data-ad-preview="message"],[data-ad-comet-preview="message"],[dir="auto"]')].some(e=>e.getClientRects().length&&norm(read(e))===norm(input.caption)));
   if(dialogs.length!==1)return {opened:false,url:location.href};
   const dialog=dialogs[0];

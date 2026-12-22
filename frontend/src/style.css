@@ -38,9 +38,28 @@
 .group-check-result.different b{color:#a05717}
 .group-check-result.unknown b{color:#a64f44}
 .group-check-result .text-btn{color:#476432;padding:3px 0;font-size:11px}
-.name-check-dialog{width:min(440px,94vw)}
-.name-check-dialog h2{font-size:18px;margin:0 0 20px}
-.name-check-dialog p{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
-.name-check-dialog progress{width:100%;accent-color:#638349}
+.worker-panel,.name-check-progress{background:white;border:1px solid #e3e7dc;border-radius:12px;margin-bottom:18px;color:#384632;font-size:12px;line-height:1.5}
+.worker-panel summary{padding:14px 20px;font-weight:600;cursor:pointer}
+#workerSummary{color:#627354;font-weight:400;margin-left:12px}
+.worker-settings,.name-check-progress{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:0 20px 15px;color:#606e55}
+.worker-settings label{display:flex;align-items:center;gap:10px;margin:0;white-space:nowrap;font-size:12px}
+.worker-settings select{margin:0;min-width:68px;padding:6px 12px}
+#scanIntervals[hidden]{display:none}
+#scanIntervals{gap:10px 20px}
+#scanIntervals input{width:78px;margin:0;padding:7px 8px}
+#scanIntervals small{flex-basis:100%;font-size:11px;color:#68765d}
+@media(max-width:520px){#scanIntervals label{display:grid;grid-template-columns:1fr 72px auto;white-space:normal;width:100%}#scanIntervals input{width:100%}}
+#workerCards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:10px;padding:0 20px 18px}
+.worker-card{border:1px solid #e4e9de;border-radius:8px;background:#fafbf8;padding:12px 14px;display:flex;flex-direction:column;align-items:flex-start;overflow-wrap:anywhere}
+.worker-card.working{background:#f3f8ee;border-color:#a2b78c}
+.worker-card p{font-size:11px;color:#65745a;margin:5px 0 9px}
+.worker-card .text-btn{margin-top:auto;color:#466332;font-size:11px;padding:2px 0}
+.worker-card button:disabled{opacity:.55;cursor:default}
+#workerError{margin:0 20px 15px;color:#a34d39}
+.rejection-key{padding:0 24px 14px;color:#744634;font-size:12px}
+.rejection-star{color:#b23b27;font-size:18px;line-height:1}
+.name-check-progress{padding:15px 20px}
+.name-check-progress>div{flex:1 1 240px;overflow-wrap:anywhere}
+.name-check-progress progress{display:block;width:100%;accent-color:#638349;margin:6px 0}
 .category-selection-toolbar #assignGroupCategory{margin-left:0}
 @media(max-width:900px){.saved-group-row .saved-group-actions{justify-content:flex-start}}

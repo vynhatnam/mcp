@@ -1,7 +1,7 @@
 import asyncio
 import copy
 import os
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Literal
@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from .browser import BrowserClient
-from .domain import approved, groups, now_iso, parse_time, revision, require_group_available
+from .domain import approved, groups, locks_group, now_iso, parse_time, revision, require_group_available
 from .service import Service
 from .store import Store
 from .group_import import read_group_xlsx, categories, folded
@@ -40,6 +40,15 @@ class Consent(BaseModel):
 
 class StartInput(Consent):
     immediate: bool = False
+
+
+class WorkerSettings(BaseModel):
+    count: int = Field(ge=1, le=3, strict=True)
+
+
+class ScanIntervals(BaseModel):
+    scheduleMinutes: int = Field(ge=1, le=1440, strict=True)
+    reviewMinutes: int = Field(ge=1, le=1440, strict=True)
 
 
 class ScheduleInput(Consent):
@@ -82,24 +91,31 @@ class ApprovalCheckInput(BaseModel):
     url: str
 
 
-def create_app(data_dir=None, browser=None, run_scheduler=True):
+def create_app(data_dir=None, browser=None, run_scheduler=True, *, extra_browsers=None):
     @asynccontextmanager
     async def lifespan(app):
         folder = data_dir or os.getenv("RECRUIT_DATA_DIR", str(ROOT / "data"))
         snapshot = ROOT / "backend" / "saved-groups.json" if Path(folder).resolve() == ROOT / "data" else None
         store = Store(folder, group_snapshot=snapshot)
-        service = Service(store, browser or BrowserClient())
+        extras = extra_browsers
+        if extras is None:
+            extras = () if browser is not None else (BrowserClient(worker=2), BrowserClient(worker=3))
+        service = Service(store, browser or BrowserClient(), extra_browsers=extras)
         app.state.service = service
-        if run_scheduler:
-            service.task = asyncio.create_task(service.loop())
-        yield
-        service.stop("Máy chủ đã dừng.")
-        if service.task:
-            service.task.cancel()
-            with suppress(asyncio.CancelledError):
-                await service.task
-        await asyncio.to_thread(service.browser.close)
-        store.close()
+        tasks = []
+        try:
+            if run_scheduler:
+                tasks = [asyncio.create_task(service.loop()), asyncio.create_task(service.review_loop())]
+            yield
+        finally:
+            service.stop("Máy chủ đã dừng.")
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                await asyncio.gather(*(asyncio.to_thread(client.close) for client in (service.browser, *service.extra_browsers)))
+            finally:
+                store.close()
 
     app = FastAPI(title="Recruit Studio API", version="3.0.0", lifespan=lifespan)
     origins = ["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8000", "http://localhost:8000"]
@@ -160,10 +176,12 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
     @app.get("/api/state")
     async def state():
         async with svc().lock:
-            return {"posts": svc().store.snapshot(), "queue": copy.deepcopy(svc().queue), "groups": copy.deepcopy(svc().store.groups),
+            return {"posts": svc().post_snapshot(), "queue": copy.deepcopy(svc().queue), "groups": copy.deepcopy(svc().store.groups),
+                    "rejectedGroupUrls": svc().rejected_group_urls(),
+                    "workers": svc().worker_state(),
                     'groupLocks': [{'postId': p['id'], 'title': p['input']['position'], 'url': t['url'], 'status': t['status'], 'checkedAt': t.get('approvalCheckedAt'), 'checkNote': t.get('approvalCheckNote')}
                                    for p in svc().store.posts for t in p['targets']
-                                   if t['status'] in {'submitting', 'uncertain'} or (t['status'] == 'submitted' and t.get('facebookApproval') != 'approved')],
+                                   if locks_group(t)],
                     'postingPolicy': {'intervalMinutes': INTERVAL_MINUTES, 'dailyLimit': DAILY_LIMIT,
                                       'dailyUsed': daily_used(svc().store.posts, datetime.now(timezone.utc).astimezone(VIETNAM).date()),
                                       'slots': [f'{hour:02d}:{minute:02d}' for hour, minute in SLOT_TIMES]}}
@@ -201,6 +219,8 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
             target = next((t for t in post['targets'] if t['url'] == data.url), None)
             if target is None or target['status'] != 'submitted':
                 raise ValueError('Chỉ xác nhận duyệt cho bài đã gửi. Nếu chưa rõ kết quả, hãy kiểm tra và xác nhận việc gửi trước.')
+            if target.get('reviewAbandonedAt'):
+                raise ValueError('Đã ngừng theo dõi bài này trong nhóm.')
             target.update(facebookApproval='approved', facebookApprovedAt=now_iso(), facebookApprovalSource='user_confirmation')
             svc().store.save()
             return {'message': 'Đã xác nhận bài được duyệt. Nhóm có thể nhận bài tiếp theo, theo lịch và giới hạn hiện tại.'}
@@ -288,13 +308,12 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
             group = svc().store.find_group(id)
             if not group['active']:
                 raise ValueError('Nhóm này đã được bỏ lưu.')
-            if svc().queue['running'] or svc().queue['inFlight'] or svc().browser_busy:
-                raise ValueError('Tạm dừng hàng chờ và đợi thao tác hiện tại xong trước khi lấy tên nhóm.')
-            svc().browser_busy = True
             url = group['url']
             original_name = group['name']
+            number = svc().worker_count
+            client = svc().reserve(number, 'Đối chiếu tên nhóm', url=url)
         try:
-            result = await svc().browser.call('lookupGroup', url=url)
+            result = await client.call('lookupGroup', url=url)
             data = (result or {}).get('data') or {}
             name = str(data.get('name') or '').strip()
             check = {'checkedAt': now_iso()}
@@ -316,7 +335,7 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
                 svc().store.save_name_check(group, check, apply_name=apply_name)
                 return {'group': copy.deepcopy(group)}
         finally:
-            svc().browser_busy = False
+            svc().jobs.pop(number)
 
     @app.post("/api/posts")
     async def create(data: PostInput):
@@ -348,8 +367,8 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
             post = svc().store.find(id)
             if not data.confirmed:
                 raise ValueError('Cần xác nhận trước khi xóa bài.')
-            if svc().running_post(id):
-                raise ValueError('Tạm dừng hàng chờ và đợi lần gửi hiện tại hoàn tất trước khi xóa bài.')
+            if svc().running_post(id) or svc().reviewing(id):
+                raise ValueError('Đợi MCP gửi hoặc kiểm tra xong trước khi xóa bài.')
             if any(t['status'] in {'submitting', 'uncertain'} for t in post['targets']):
                 raise ValueError('Hãy kiểm tra và xác nhận kết quả các nhóm chưa rõ trước khi xóa bài.')
             # Keep send history for duplicate prevention, while removing the post from the workspace.
@@ -419,6 +438,7 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
             post.update(status="scheduled", scheduledAt=plan.when.isoformat(), scheduleRequestedAt=when.isoformat(),
                         scheduleRevision=revision(post), dispatchSlot=plan.slot, dispatchImmediately=False, note=None)
             svc().store.save()
+            svc().post_wakeup.set()
             return payload(post)
 
     @app.post("/api/posts/{id}/cancel-schedule")
@@ -456,8 +476,8 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
     async def resolve(id: str, data: ResolveInput):
         async with svc().lock:
             post = svc().store.find(id)
-            if svc().running_post(id):
-                raise ValueError("Đợi hàng chờ dừng hoàn toàn trước khi xác nhận.")
+            if svc().running_post(id) or svc().reviewing(id):
+                raise ValueError("Đợi MCP gửi hoặc kiểm tra xong trước khi xác nhận.")
             target = next((t for t in post["targets"] if t["url"] == data.url and t["status"] == "uncertain"), None)
             if target is None:
                 raise ValueError("Không tìm thấy nhóm có kết quả chưa rõ.")
@@ -465,22 +485,33 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
             if data.result == "submitted":
                 target["submittedAt"] = now_iso()
                 target['facebookApproval'] = 'pending'
+                svc().review_wakeup.set()
             if all(t["status"] == "submitted" for t in post["targets"]):
                 post.update(status="published", publishedAt=now_iso())
             svc().store.save()
             return payload(post)
 
+    @app.put('/api/workers')
+    async def configure_workers(data: WorkerSettings):
+        await svc().set_worker_count(data.count)
+        return svc().worker_state()
+
+    @app.put('/api/workers/intervals')
+    async def configure_intervals(data: ScanIntervals):
+        await svc().set_scan_intervals(data.scheduleMinutes, data.reviewMinutes)
+        return svc().worker_state()
+
     @app.post("/api/facebook/connect")
-    async def connect():
+    async def connect(worker: int = 1):
         async with svc().lock:
-            if svc().queue["running"] or svc().queue["inFlight"] or svc().browser_busy:
-                raise ValueError("Tạm dừng hàng chờ, đợi thao tác hiện tại xong trước khi đăng nhập.")
-            svc().browser_busy = True
+            client = svc().reserve(worker, 'Mở Facebook')
         try:
-            await svc().browser.call("connect")
-            return {"message": "Tự đăng nhập Facebook trong cửa sổ Edge rồi quay lại ứng dụng."}
+            await client.call("connect")
+            return {"message": f"MCP {worker} đã mở Edge. Hãy đăng nhập cùng tài khoản Facebook dùng để đăng bài."}
         finally:
-            svc().browser_busy = False
+            svc().jobs.pop(worker)
+            if worker == svc().review_worker:
+                svc().review_wakeup.set()
 
     @app.get("/media/{filename}")
     async def media(filename: str):

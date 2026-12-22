@@ -31,58 +31,55 @@ function nameResult(group) {
   </div>`;
 }
 
-function checkNames(groups, bulk = false) {
-  if (!groups.length) return;
-  void callbacks.run(async () => {
-    const dialog = document.createElement('dialog');
-    dialog.className = 'name-check-dialog';
-    dialog.innerHTML = `<h2>Kiểm tra tên nhóm</h2>
-      <p class="check-current"></p><progress max="${groups.length}" value="0"></progress>
-      <p role="status"></p><div class="modal-footer">
-        <button class="btn outline" type="button">Dừng sau nhóm này</button>
-      </div>`;
-    document.body.append(dialog);
-    const progress = dialog.querySelector('progress');
-    const current = dialog.querySelector('.check-current');
-    const status = dialog.querySelector('[role="status"]');
-    const stop = dialog.querySelector('button');
-    stop.hidden = groups.length === 1;
-    let stopping = false;
-    stop.onclick = () => {
-      stopping = true;
-      stop.disabled = true;
-      stop.textContent = 'Đang dừng…';
-    };
-    dialog.oncancel = event => {
-      event.preventDefault();
-      stop.click();
-    };
-    const counts = {match: 0, different: 0, unknown: 0};
-    const summary = () => `${progress.value}/${groups.length} nhóm · ${counts.match} khớp · ${counts.different} khác · ${counts.unknown} chưa xác minh`;
-    dialog.showModal();
-    let message;
-    try {
-      for (const group of groups) {
-        current.textContent = group.name;
-        status.textContent = summary();
-        const result = await api(`/groups/${group.id}/check-name`, {});
-        const checked = result.group;
-        counts[nameState(checked)]++;
-        progress.value++;
-        if (checked.nameCheck.problem === 'login') {
-          message = checked.nameCheck.reason;
-          break;
-        }
-        if (bulk) markedGroups.delete(group.id);
-        if (stopping) break;
+async function checkNames(groups, bulk = false) {
+  if (!groups.length || document.querySelector('.name-check-progress')) return;
+  const panel = document.createElement('section');
+  panel.className = 'name-check-progress';
+  panel.innerHTML = `<div><strong>Kiểm tra tên nhóm</strong> · <span class="check-current"></span>
+    <progress max="${groups.length}" value="0"></progress>
+    <span role="status"></span></div>
+    <button class="btn outline small" type="button">Dừng sau nhóm này</button>`;
+  $('content').before(panel);
+  const progress = panel.querySelector('progress');
+  const current = panel.querySelector('.check-current');
+  const status = panel.querySelector('[role="status"]');
+  const stop = panel.querySelector('button');
+  stop.hidden = groups.length === 1;
+  let stopping = false;
+  stop.onclick = () => {
+    stopping = true;
+    stop.disabled = true;
+    stop.textContent = 'Đang dừng…';
+  };
+  const counts = {match: 0, different: 0, unknown: 0};
+  const summary = () => `${progress.value}/${groups.length} nhóm · ${counts.match} khớp · ${counts.different} khác · ${counts.unknown} chưa xác minh`;
+  let message;
+  try {
+    for (const group of groups) {
+      current.textContent = group.name;
+      status.textContent = summary();
+      const result = await api(`/groups/${group.id}/check-name`, {});
+      const checked = result.group;
+      counts[nameState(checked)]++;
+      progress.value++;
+      if (checked.nameCheck.problem === 'login') {
+        message = checked.nameCheck.reason;
+        break;
       }
-    } finally {
-      dialog.close();
-      dialog.remove();
-      await callbacks.refresh();
+      if (bulk) markedGroups.delete(group.id);
+      if (stopping) break;
     }
-    callbacks.notify(message || summary(), Boolean(message));
-  });
+  } catch (error) {
+    message = error.message;
+  } finally {
+    panel.remove();
+  }
+  callbacks.notify(message || summary(), Boolean(message));
+  try {
+    await callbacks.refresh();
+  } catch (error) {
+    callbacks.notify(error.message,true);
+  }
 }
 
 function applyCheckedName(group) {

@@ -51,12 +51,16 @@ def content_key(post):
     return " ".join(unicodedata.normalize("NFC", post["caption"]).split())
 
 
+def locks_group(target):
+    return (target['status'] in {'submitting', 'uncertain'} or
+            (target['status'] == 'submitted' and target.get('facebookApproval') != 'approved'
+             and not target.get('reviewAbandonedAt')))
+
+
 def group_blocker(posts, url):
-    # Send status and Facebook moderation are separate. No timeout releases this lock.
     for post in posts:
         for target in post.get('targets', []):
-            if target['url'] == url and (target['status'] in {'submitting', 'uncertain'} or
-                    (target['status'] == 'submitted' and target.get('facebookApproval') != 'approved')):
+            if target['url'] == url and locks_group(target):
                 return post, target
     return None
 

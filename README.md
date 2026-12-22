@@ -6,9 +6,9 @@
 
 - frontend/: giao diện Vite, chạy bằng npm run dev, cổng 5173.
 - backend/: FastAPI, môi trường Python backend/.venv, cổng 8000.
-- backend/browser_worker.mjs, mcp-bridge.mjs, facebook.mjs: cầu nối Playwright MCP do FastAPI điều khiển, chỉ khởi chạy khi đăng nhập hoặc đăng bài.
+- FastAPI điều khiển Playwright MCP qua backend/browser_worker.mjs, mcp-bridge.mjs và facebook.mjs. Mỗi MCP khởi chạy khi bạn mở Facebook hoặc giao việc cho nó.
 - data/recruit.sqlite3: SQLite lưu bài, lịch và kết quả từng nhóm.
-- data/browser/: profile Edge dành riêng cho Facebook. Không chia sẻ thư mục data.
+- Mỗi MCP có hồ sơ Edge riêng trong data/browser/, data/browser-2/ hoặc data/browser-3/. Không chia sẻ thư mục data.
 - legacy/v2/: mã Node bản cũ, không dùng khi chạy bản mới.
 
 ## Chạy trên máy hiện tại
@@ -156,11 +156,33 @@ Sau cập nhật bridge, dừng backend bằng Ctrl+C rồi chạy lại lệnh 
 
 Kiểm tra bao gồm chuyển chế độ 3/4 nhóm, múi giờ, khoảng nghỉ sau khi gửi xong, giới hạn chung 12 lượt, tối đa 4 lượt mỗi khung và chuyển 13 nhóm sang ngày tiếp theo. Sau cập nhật, tự khởi động lại FastAPI và Ctrl+F5 frontend.
 
+## Điều phối MCP
+
+Chạy một backend FastAPI. Mở **Điều phối MCP** trên web để xem tiến độ và chọn từ 1 đến 3 MCP. Mặc định là 3. Ứng dụng lưu lựa chọn trên máy. Để đổi số lượng, tạm dừng hàng đăng và đợi các thao tác đang chạy hoàn tất.
+
+| MCP | Công việc khi bật cả 3 |
+| --- | --- |
+| MCP 1 | Đăng lần lượt các bài bạn đã cho phép theo khoảng nghỉ và giới hạn hiện có. |
+| MCP 2 | Kiểm tra trạng thái bài, rồi Thích và bình luận khi xác nhận đã đăng. |
+| MCP 3 | Lấy và đối chiếu tên nhóm theo đường dẫn đã lưu. |
+
+Nhấn **Mở Facebook** trên từng thẻ và đăng nhập cùng tài khoản ở các cửa sổ Edge nếu được yêu cầu. MCP 1 dùng lại hồ sơ cũ. Sau khi khởi động lại backend, mở MCP 2 để bật quét tự động. Việc kiểm tra tên hàng loạt chạy trong tab ứng dụng, bạn có thể chuyển mục nhưng cần giữ tab mở.
+
+Khi chọn 2 MCP, MCP 2 kiêm kiểm tra tên nhóm. Khi chọn 1, MCP 1 xử lý lần lượt cả ba loại việc.
+
+### Đặt chu kỳ quét
+
+Trong **Điều phối MCP**, nhập số phút từ 1 đến 1440 cho từng tác vụ rồi nhấn **Lưu chu kỳ**. Cấu hình áp dụng ngay và được lưu trên máy.
+
+- **Quét lịch đăng** mặc định mỗi phút. Khi hàng đăng rảnh, MCP 1 tìm bài đã hẹn. Nếu đến giờ hẹn sớm hơn lần quét tiếp theo hoặc bạn nhấn **Đăng ngay**, MCP 1 xử lý ngay khi đủ điều kiện. Khoảng nghỉ giữa các nhóm vẫn theo cấu hình của bài.
+- **Kiểm tra lần đầu sau** mặc định 10 phút, tính riêng từ lúc gửi xong vào từng nhóm. Nếu cần, MCP kiểm tra lại tối đa 2 lần, mỗi lần cách lần kiểm tra trước 20 phút.
+- MCP 1 và MCP 2 có thể làm việc cùng lúc ở hai nhóm khác nhau. MCP 3 chỉ kiểm tra khi bạn nhấn **Lấy tên từ Facebook**, **Kiểm tra tên** hoặc **Kiểm tra tên nhóm đã chọn** trong **Nhóm đã lưu**.
+
 ## MCP tự kiểm tra bài được duyệt trong nhóm
 
-Sau mỗi lần gửi, ứng dụng thử lấy link và trạng thái bài qua giao diện Facebook. Khi phiên MCP đang mở và hàng chờ nghỉ, backend kiểm tra lại mỗi bài sau ít nhất 10 phút kể từ lần kiểm tra gần nhất, gồm cả bài đã đăng để phát hiện nếu bị gỡ. Không tự mở lại trình duyệt đã đóng. Có nút Kiểm tra bằng MCP ở chi tiết bài và mục Nhóm đã lưu, kể cả lịch sử bài đã xóa khỏi danh sách.
+Ví dụ, bài gửi lúc 09:00 sẽ được kiểm tra từ 09:10, 09:30 và 09:50 nếu MCP đang mở và rảnh. Khi xác minh bài đã đăng, MCP xử lý Thích và bình luận ngay. Sau khi hoàn tất, ứng dụng không tự quét lại bài đó trong nhóm, kể cả khi khởi động lại.
 
-Chỉ tự mở khóa khi nhìn thấy bài khớp toàn bộ nội dung, tài khoản tác giả, thời điểm gửi, link bài trong đúng nhóm và chức năng thảo luận, không có nhãn chờ duyệt trên bài. Nếu có link đã lưu thì mã bài phải khớp. Lần kiểm tra không đọc được thời điểm máy hiểu được, nội dung bị rút gọn, bài chưa tải, hết phiên đăng nhập, bài bị từ chối/xóa hoặc Facebook thay đổi DOM đều cho kết quả chưa xác định và giữ nguyên khóa. Không coi việc bài biến mất khỏi hàng chờ là bằng chứng đã duyệt.
+Nếu lần quét tự động thứ ba xác minh bài đang chờ hoặc bị từ chối, ứng dụng giữ kết quả cuối cùng, ngừng theo dõi bài cũ và cho phép gửi bài mới vào nhóm. Bài cũ có thể vẫn được duyệt trên Facebook sau đó. Quy tắc chặn nội dung trùng trong 24 giờ vẫn áp dụng. Nếu không xác định được trạng thái ở lần cuối thì ứng dụng giữ khóa để người dùng kiểm tra.
 
 Các bài cũ thiếu thời điểm gửi chính xác hoặc link có thể cần xác nhận thủ công. Không bảo đảm đọc được mọi giao diện Facebook. Kết quả kiểm tra và link bằng chứng lưu vào từng nhóm của bài. Sau lỗi gửi chưa rõ, chỉ khi tìm đúng bài bằng bằng chứng mới xác nhận là đã gửi. Kiểm tra không gửi lại bài.
 
@@ -170,11 +192,11 @@ Tính năng đã kiểm tra bằng dữ liệu giả lập và kiểm tra parser
 
 Kiểm tra MCP đọc bảng tin/link bài, sau đó nếu chưa xác định thì mở lần lượt /groups/<group>/my_pending_content/ và /groups/<group>/my_declined_content/. Đây là các đường dẫn đã quan sát trực tiếp trên phiên Facebook của người dùng. Bộ đọc mở rộng nội dung và đối chiếu toàn bộ bài, gồm emoji hiển thị bằng ảnh. Bài khớp duy nhất trong mục Đang chờ được ghi nhận pending; trong mục Bị từ chối được ghi nhận rejected. Không cần permalink công khai cho hai trạng thái này. Không suy ra đã duyệt từ trang Nội dung của bạn hoặc từ số đếm trên menu. Nhiều bài giống nội dung hoặc không đọc được toàn bộ text vẫn giữ trạng thái chưa xác định.
 
-Thống kê có ô Bị nhóm từ chối, bộ lọc và trạng thái tương ứng trong chi tiết bài. Bài bị từ chối vẫn giữ khóa nhóm, không tự đăng lại. Đã kiểm tra lưu kết quả backend, thống kê frontend và DOM mô phỏng trong trình duyệt Edge cô lập, gồm emoji dạng ảnh, bài trùng, bài rút gọn, số đếm menu và đường dẫn sai. Cần khởi động lại backend để nạp worker mới rồi bấm Kiểm tra bằng MCP để xác minh lại bài thật; lần sửa này không khởi động dịch vụ hoặc sửa trạng thái dữ liệu thật theo ảnh.
+Dấu **\\*** cạnh tên nhóm trong Thống kê cho biết nhóm từng từ chối bài. Ứng dụng lưu lịch sử này trên máy, kể cả khi trạng thái bài thay đổi hoặc bạn xóa bài khỏi danh sách.
 
 ### Theo dõi đủ bốn mục Facebook
 
-Mỗi lượt kiểm tra đọc cả my_pending_content, my_posted_content, my_declined_content và my_removed_content của đúng nhóm. Chỉ cập nhật khi tìm thấy duy nhất đầy đủ nội dung bài trong một mục: Đang chờ, Đã đăng thành công, Bị nhóm từ chối hoặc Đã gỡ. Nội dung trùng nhiều mục, bị rút gọn hoặc không tải được sẽ trả về chưa xác định, giữ kết quả đã xác minh trước đó và ghi chú lần kiểm tra. Bài đã đăng vẫn được kiểm tra định kỳ khi MCP đang mở để phát hiện chuyển sang Đã gỡ. Bị từ chối/đã gỡ không tự gửi lại và tiếp tục khóa nhóm. Cần khởi động lại backend và tải lại frontend để áp dụng. Các kiểm tra dùng dữ liệu mô phỏng, chưa xác minh đủ bốn mục bằng bài thật.
+Mỗi lượt kiểm tra đọc cả my_pending_content, my_posted_content, my_declined_content và my_removed_content của đúng nhóm. Chỉ cập nhật khi tìm thấy duy nhất đầy đủ nội dung bài trong một trong bốn mục Đang chờ, Đã đăng thành công, Bị nhóm từ chối hoặc Đã gỡ. Nội dung trùng nhiều mục, bị rút gọn hoặc không tải được sẽ trả về chưa xác định, giữ kết quả đã xác minh trước đó và ghi chú lần kiểm tra. Bài bị từ chối hoặc đã gỡ không tự gửi lại. Bài bị từ chối áp dụng quy tắc ba lần kiểm tra ở trên. Với bài đã hoàn tất Thích và bình luận, bạn cần kiểm tra thủ công nếu muốn biết bài có bị gỡ sau đó hay không.
 
 ### Tự thích và bình luận sau xác minh
 

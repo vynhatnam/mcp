@@ -4,7 +4,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export function createMcpClient({ headless = false, isolated = false, timeoutMs = 60000, cliPath = path.join(root, 'node_modules/@playwright/mcp/cli.js') } = {}) {
+export function createMcpClient({ worker = 1, headless = false, isolated = false, timeoutMs = 60000, cliPath = path.join(root, 'node_modules/@playwright/mcp/cli.js') } = {}) {
+  if (![1, 2, 3].includes(worker)) throw new Error('Invalid MCP worker');
+  const profile = worker === 1 ? 'browser' : `browser-${worker}`;
   let connection, ready, information;
 
   function shutdown(conn, error) {
@@ -37,7 +39,7 @@ export function createMcpClient({ headless = false, isolated = false, timeoutMs 
       const args = [cliPath, '--browser', 'msedge', '--timeout-action', '10000', '--timeout-navigation', '30000'];
       if (headless) args.push('--headless');
       if (isolated) args.push('--isolated');
-      else args.push('--user-data-dir', path.join(root, 'data/browser'), '--output-dir', path.join(root, 'data'));
+      else args.push('--user-data-dir', path.join(root, 'data', profile), '--output-dir', path.join(root, 'data'));
       const child = spawn(process.execPath, args, { cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       const conn = { child, pending: new Map(), counter: 0, buffer: '', diagnostic: '', closed: false, tools: new Set() };
       connection = conn;

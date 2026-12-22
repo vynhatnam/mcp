@@ -2,6 +2,14 @@ import { inspectCode, resultData } from './moderation.mjs';
 
 // Read-only status checks. Never clicks edit, delete, resubmit or publish.
 export async function checkApproval(browserTool, input) {
+  if (input.automatic) {
+    // Leave an interactive sign-in or verification screen untouched.
+    const current = resultData(await browserTool('browser_run_code', {code: `async page => ({
+      signingIn: /facebook[.]com[/](login|checkpoint|two_step_verification|recover|auth_platform)/i.test(page.url())
+        || await page.locator('input[type="password"]:visible').count() > 0
+    })`}));
+    if (current.signingIn) return {status: 'login_required'};
+  }
   await browserTool('browser_navigate', {url:'https://www.facebook.com/me'});
   const own=resultData(await browserTool('browser_run_code',{code:'async(page) => ({ url: page.url() })'}));
   const inspect=async(ownContent=false)=>{

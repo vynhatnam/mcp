@@ -8,11 +8,14 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class BrowserClient:
-    def __init__(self, *, headless=False, isolated=False):
+    def __init__(self, *, headless=False, isolated=False, worker=1):
+        if worker not in (1, 2, 3):
+            raise ValueError('Chỉ hỗ trợ MCP 1, 2 và 3.')
         self.process = None
         self.lock = asyncio.Lock()
         self.counter = 0
         self.worker_options = ([] if not headless else ['--headless']) + ([] if not isolated else ['--isolated'])
+        self.worker_options.append(f'--worker={worker}')
 
     def _call(self, action, **kwargs):
         if self.process is None or self.process.poll() is not None:
@@ -43,4 +46,6 @@ class BrowserClient:
                 self.process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self.process.terminate()
+                self.process.wait()
+        self.process = None
 

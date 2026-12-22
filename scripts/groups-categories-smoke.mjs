@@ -126,7 +126,7 @@ try{
   await page.locator('#groupCategory').selectOption('');
   await page.locator('[data-check-name]').first().click();
   await page.waitForFunction(()=>window.items[2].nameCheck?.problem==='redirect');
-  await page.locator('.name-check-dialog').waitFor({state:'detached'});
+  await page.locator('.name-check-progress').waitFor({state:'detached'});
   await page.locator('#groupNameState').selectOption('unknown');
   assert.match(await page.locator('.group-check-result').innerText(),/Link khác/);
   assert.equal(writes.some(w=>w.path.includes('/posts')),false);

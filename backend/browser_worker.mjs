@@ -8,7 +8,10 @@ import { resolvePostLink } from './post-link.mjs';
 import { randomUUID } from 'node:crypto';
 let openedPostContext=null;
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-const { browserTool, closeBrowser } = createMcpClient({ headless: process.argv.includes('--headless'), isolated: process.argv.includes('--isolated') });
+const worker = Number(process.argv.find(arg => arg.startsWith('--worker='))?.split('=')[1] ?? 1);
+const { browserTool, closeBrowser } = createMcpClient({
+  worker, headless: process.argv.includes('--headless'), isolated: process.argv.includes('--isolated'),
+});
 for (const signal of ['SIGTERM','SIGINT']) process.on(signal, () => { closeBrowser(); process.exit(0); });
 for await (const line of input) {
   let request;
@@ -37,14 +40,9 @@ for await (const line of input) {
       await browserTool('browser_run_code', { code: prepareCode(request.post, request.url, request.imagePath || null) });
     } else if (request.action === 'publish') {
       await browserTool('browser_run_code', { code: publishCode(request.post, request.url, Boolean(request.post.image)) });
-      // Capture a link only if a unique, fully matching article is identifiable.
-      // Failure to inspect after a successful send must never cause a second send.
-      try {
-        data = await checkApproval(browserTool,{caption:request.post.caption,groupUrl:request.url,attemptedAt:request.post.targets.find(t=>t.url===request.url)?.attemptedAt});
-      } catch { data={status:'unknown',reason:'Đã gửi nhưng chưa đọc được link/trạng thái bài. Nhóm vẫn khóa.'}; }
     }
     else if (request.action === 'checkApproval') {
-      data=await checkApproval(browserTool,{caption:request.caption,groupUrl:request.url,attemptedAt:request.attemptedAt,submittedAt:request.submittedAt,postUrl:request.postUrl});
+      data=await checkApproval(browserTool,{automatic:request.automatic,caption:request.caption,groupUrl:request.url,attemptedAt:request.attemptedAt,submittedAt:request.submittedAt,postUrl:request.postUrl});
     }
     else if (request.action === 'resolvePostLink') {
       data=await resolvePostLink(browserTool,request);

@@ -3,7 +3,7 @@ import { api } from './api';
 import { monthCells, dayKey, timeLabel, dateLabel } from './calendar';
 import { configureGroups, renderGroups, openGroupDialog, attachGroupPicker, selectedGroups, groupName } from './groups';
 import { policyDescription, selectedGroupCount, attachPostingSettings, formPolicy } from './posting-policy';
-import { facebookState, facebookStates, renderFacebookStats } from './facebook-stats';
+import { facebookState, facebookStates, renderFacebookStats, reviewProgress } from './facebook-stats';
 
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -14,6 +14,10 @@ const today = dayKey(new Date()); let [year, month] = today.split('-').map(Numbe
 let selectedCalendarDay = null;
 let savedGroups = [];
 let groupLocks = [];
+let rejectedGroups = [];
+let workerCount = 1;
+let reviewMinutes = 10;
+let editingIntervals = false;
 const counts=()=>Object.fromEntries(Object.keys(statuses).map(s=>[s,s==='all'?posts.length:posts.filter(p=>p.status===s).length]));
 function badge(status){return `<span class="badge ${esc(status)}"><i></i>${esc(statuses[status]||status)}</span>`;}
 function active(id){return queue.postId===id&&(queue.running||queue.inFlight);}
@@ -22,6 +26,86 @@ function toast(message,error=false){clearTimeout(toastTimer);$('toast').textCont
 document.querySelector('#app').innerHTML=`<aside class="sidebar"><a href="#posts" class="brand"><span class="brand-mark">r<span>✳</span></span><div>recruit<span>studio</span><small>KHÔNG GIAN TUYỂN DỤNG</small></div></a><div class="workspace"><span class="workspace-avatar">R</span><div>Không gian cá nhân<small>Local workspace</small></div><span>⌄</span></div><div class="nav-label">QUẢN LÝ NỘI DUNG</div><nav><button data-nav="posts" class="nav-item active">▤ <span>Bài viết</span><small id="navCount">0</small></button><button data-nav="calendar" class="nav-item">▦ <span>Lịch đăng</span></button><button data-nav="stats" class="nav-item">▥ <span>Thống kê</span></button></nav><div class="sidebar-note"><span>✧</span><h3>Nội dung của bạn.<br>Quyền duyệt của bạn.</h3><p>Chỉ đăng bản đã được bạn kiểm tra và cho phép.</p></div><div class="sidebar-bottom"><div class="local-status"><i></i> Đang kết nối backend…</div><button id="facebookLogin" class="nav-item">↗ <span>Đăng nhập Facebook</span></button><div class="account"><span class="account-avatar">B</span><div>Không gian của bạn<small>FastAPI + Vite · Local</small></div></div></div></aside>
 <div class="layout"><header><div id="breadcrumb">Không gian làm việc <span>/</span> Bài viết</div><div class="header-right"><span class="local-pill">⌂ LOCAL WORKSPACE</span><span class="header-avatar">B</span></div></header><main><section class="page-heading"><div><div class="eyebrow">RECRUIT STUDIO / CONTENT WORKSPACE</div><h1 id="pageTitle">Bài viết của bạn<span>.</span></h1><p id="pageDescription">Từ bản nháp đầu tiên đến bài đăng tiếp theo. Mọi thứ ở một nơi.</p></div><button class="btn gold" id="newPost">＋ Tạo bài mới</button></section><div id="connectionError" class="notice error" hidden></div><div id="queueBanner" class="queue-banner" hidden></div><div id="content"></div><footer>RECRUIT STUDIO <span>Ít thao tác hơn. Thêm thời gian tìm đúng người.</span><span>LOCAL · V3.0</span></footer></main></div>
 <dialog id="editorDialog" class="editor-dialog"></dialog><dialog id="detailDialog" class="detail-dialog"></dialog><div id="toast" role="status" hidden></div>`;
+const workerPanel = document.createElement('details');
+workerPanel.className = 'worker-panel';
+workerPanel.hidden = true;
+workerPanel.open = true;
+$('queueBanner').before(workerPanel);
+workerPanel.innerHTML = `<summary>Điều phối MCP <span id="workerSummary"></span></summary>
+  <div class="worker-settings">
+    <label>Số MCP <select id="workerCount"></select></label>
+    <span>Mỗi MCP mở một cửa sổ Edge riêng. Dùng cùng tài khoản Facebook trên các cửa sổ.</span>
+  </div>
+  <form class="worker-settings" id="scanIntervals" hidden>
+    <label>Quét lịch đăng <input id="scheduleMinutes" type="number" min="1" max="1440" required> phút</label>
+    <label>Kiểm tra lần đầu sau <input id="reviewMinutes" type="number" min="1" max="1440" required> phút</label>
+    <button class="btn outline small" type="submit">Lưu chu kỳ</button>
+    <small>Mỗi nhóm được kiểm tra lại tối đa 2 lần, cách nhau 20 phút. Sau lần thứ ba, nếu bài vẫn chờ hoặc bị từ chối, nhóm được mở cho bài mới.</small>
+  </form>
+  <div id="workerCards"></div><p id="workerError" hidden></p>`;
+
+$('scanIntervals').oninput = () => { editingIntervals = true; };
+$('scanIntervals').onsubmit = event => {
+  event.preventDefault();
+  const data = {scheduleMinutes: $('scheduleMinutes').valueAsNumber, reviewMinutes: $('reviewMinutes').valueAsNumber};
+  void action(async()=>{
+    const workers = await api('/workers/intervals',data,'PUT');
+    editingIntervals = false;
+    renderWorkers(workers);
+    toast('Đã lưu chu kỳ quét. Cấu hình mới có hiệu lực ngay.');
+  });
+};
+
+function renderWorkers(workers) {
+  if (!workers?.items?.length) return;
+  workerPanel.hidden = false;
+  const items = workers.items;
+  workerCount = items.length;
+  $('scanIntervals').hidden = workers.scheduleMinutes == null || workers.reviewMinutes == null;
+  if (!$('scanIntervals').hidden) {
+    reviewMinutes = workers.reviewMinutes;
+    if (!editingIntervals) {
+      $('scheduleMinutes').value = workers.scheduleMinutes;
+      $('reviewMinutes').value = reviewMinutes;
+    }
+  }
+  const roles = ['Đăng bài', 'Kiểm tra duyệt, Thích và bình luận', 'Kiểm tra tên nhóm'];
+  const count = $('workerCount');
+  if (count.options.length !== workers.capacity) {
+    count.replaceChildren(...Array.from({length:workers.capacity}, (_,i)=>new Option(String(i+1),String(i+1))));
+  }
+  const checkingNames = Boolean(document.querySelector('.name-check-progress'));
+  const working = items.filter(item=>item.action).length;
+  count.value = String(workerCount);
+  count.disabled = working>0 || checkingNames;
+  count.title = count.disabled ? 'Đợi các MCP rảnh để đổi số lượng.' : '';
+  $('workerSummary').textContent = `${working}/${workerCount} đang làm việc`;
+  $('workerError').hidden = !workers.pollError;
+  $('workerError').textContent = workers.pollError || '';
+  $('workerCards').innerHTML = items.map(item=>{
+    const role = item.id===workerCount ? roles.slice(item.id-1).join(' · ') : roles[item.id-1];
+    const waiting = item.id===Math.min(workerCount,2)&&!item.opened;
+    const status = item.action || (item.waitingForLogin ? 'Chờ đăng nhập Facebook' :
+      item.id === 3 ? 'Chỉ kiểm tra khi bạn nhấn trong Nhóm đã lưu' :
+      item.opened ? 'Đang rảnh' : waiting ? 'Mở Facebook để bật quét tự động' : 'Chưa mở');
+    const group = item.url ? groupName(item.url) : '';
+    const disabled = item.action || (checkingNames && item.id===workerCount);
+    return `<article class="worker-card ${item.action?'working':''}">
+      <div><strong>MCP ${item.id}</strong> · ${role}</div>
+      <p>${esc(status)}${group?` · ${esc(group)}`:''}</p>
+      <button class="text-btn" data-connect-worker="${item.id}" ${disabled?'disabled':''}>Mở Facebook ↗</button>
+    </article>`;
+  }).join('');
+}
+$('workerCount').onchange = event => {
+  const count = Number(event.target.value);
+  event.target.value = String(workerCount);
+  void action(async()=>{
+    const workers = await api('/workers',{count},'PUT');
+    renderWorkers(workers);
+    toast(`Đã lưu cấu hình ${count} MCP.`);
+  });
+};
 function render(){
   const names={posts:'Bài viết',calendar:'Lịch đăng',stats:'Thống kê',groups:'Nhóm đã lưu'};
   if(!document.querySelector('[data-nav="groups"]'))document.querySelector('.sidebar nav').insertAdjacentHTML('beforeend','<button data-nav="groups" class="nav-item">◉ <span>Nhóm đã lưu</span></button>');
@@ -96,7 +180,7 @@ function renderStats(){
   const days=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);const key=dayKey(d);return {key,label:key.slice(8)+'/'+key.slice(5,7),count:sent.filter(t=>t.submittedAt&&dayKey(t.submittedAt)===key).length};});
   const max=Math.max(1,...days.map(d=>d.count));
   $('content').innerHTML=`<section class="stats-grid">${[['▤','Tổng bài viết',posts.length,'Tất cả trạng thái'],['↗','Lượt gửi thành công',sent.length,'Có thể đang chờ duyệt trong nhóm'],['▦','Bài đang lên lịch',posts.filter(p=>p.status==='scheduled').length,'Đã có sự cho phép của bạn'],['◷','Nhóm cần kiểm tra',failures.length,'Lỗi hoặc chưa rõ kết quả']].map(([icon,label,value,note])=>`<article class="stat-card"><span class="stat-icon">${icon}</span><small>${label}</small><strong>${value}</strong><p>${note}</p></article>`).join('')}</section><div class="analytics-grid"><section class="content-card chart-card"><div class="card-title"><div><h2>Lượt gửi trong 7 ngày</h2><p>Mỗi lượt tương ứng một bài được gửi vào một nhóm</p></div><span class="mini-tag">GMT+7</span></div><div class="chart">${days.map(d=>`<div class="chart-column"><span>${d.count}</span><div class="bar-track"><div class="bar" style="height:${d.count/max*100}%"></div></div><small>${d.label}</small></div>`).join('')}</div></section><section class="content-card breakdown-card"><div class="card-title"><div><h2>Phân bố nội dung</h2><p>Theo trạng thái hiện tại</p></div></div>${Object.entries(statuses).filter(([s])=>s!=='all').map(([s,label])=>`<div class="breakdown-row"><span>${badge(s)}</span><strong>${posts.filter(p=>p.status===s).length}</strong></div>`).join('')}</section></div><div class="notice">Thống kê dựa trên kết quả gửi của ứng dụng. Trạng thái duyệt Facebook được trình bày riêng bên dưới. Không thu thập lượt xem, thích hoặc bình luận.</div>`;
-  const moderationPanel=document.createElement('div');moderationPanel.id='facebookStatsPanel';$('content').append(moderationPanel);renderFacebookStats(moderationPanel,posts,groupName);
+  const moderationPanel=document.createElement('div');moderationPanel.id='facebookStatsPanel';$('content').append(moderationPanel);renderFacebookStats(moderationPanel,posts,groupName,rejectedGroups);
 }
 function openEditor(post=null){
   editorId=post?.id||null;
@@ -139,12 +223,17 @@ function openDetail(id, groupUrl){
     if(['submitted','uncertain'].includes(target.status)){
       if(target.facebookPostUrl)row.insertAdjacentHTML('beforeend',`<p><a href="${esc(target.facebookPostUrl)}" target="_blank" rel="noopener noreferrer">Mở đúng bài Facebook ↗</a></p>`);
       const done=target.engagementStatus==='done';
-      const note=done?[target.approvalCheckNote,'Đã dừng kiểm tra tự động cho bài này trong nhóm.'].filter(Boolean).join(' '):target.approvalCheckNote||'Tự kiểm tra mỗi 10 phút khi trình duyệt đang mở và hàng chờ nghỉ.';
-      row.insertAdjacentHTML('beforeend',`<p>${esc(note)}</p><button class="btn small outline" data-check-fb-approval="${esc(target.url)}" ${running?'disabled':''}>${done?'Kiểm tra thủ công':'Kiểm tra bằng MCP'}</button>`);
+      const note=[target.approvalCheckNote,reviewProgress(target)].filter(Boolean).join(' ');
+      if(target.reviewAbandonedAt){
+        row.insertAdjacentHTML('beforeend',`<p>${esc(note)}</p>`);
+        return;
+      }
+      const blocked = workerCount===1 ? running : target.url===queue.currentUrl;
+      row.insertAdjacentHTML('beforeend',`<p>${esc(note)}</p><button class="btn small outline" data-check-fb-approval="${esc(target.url)}" ${blocked?'disabled':''}>${done?'Kiểm tra thủ công':'Kiểm tra bằng MCP'}</button>`);
     }
     if(target.status==='submitted'){
       if(['rejected','removed'].includes(target.facebookApproval))row.insertAdjacentHTML('beforeend','<p>Bài bị từ chối hoặc đã gỡ. Nhóm tiếp tục khóa; ứng dụng không tự gửi lại bài.</p>');
-      else if(target.facebookApproval!=='approved')row.insertAdjacentHTML('beforeend',`<p>Nhóm đang khóa nhận bài mới cho đến khi bài này được duyệt trên Facebook.</p><button class="btn small outline" data-confirm-fb-approval="${esc(target.url)}">Tôi xác nhận bài đã được nhóm duyệt</button>`);
+      else if(target.facebookApproval!=='approved')row.insertAdjacentHTML('beforeend',`<p>Nhóm đang tạm khóa nhận bài mới.</p><button class="btn small outline" data-confirm-fb-approval="${esc(target.url)}">Tôi xác nhận bài đã được nhóm duyệt</button>`);
     }
   });
   if($('approveCheck'))$('approveCheck').onchange=e=>$('approveButton').disabled=!e.target.checked;
@@ -177,9 +266,16 @@ async function detailAction(name){
     toast({review:'Đã chuyển sang chờ duyệt.',approve:'Đã duyệt bản này, chưa đăng.',pause:'Đã yêu cầu tạm dừng.',clone:'Đã tạo bản nháp mới.','cancel-schedule':'Đã hủy lịch đăng.'}[name]||'Đã cập nhật.');
   });
 }
-async function login(){await action(async()=>toast((await api('/facebook/connect',{})).message));}
+async function login(worker=1){
+  await action(async()=>{
+    const result=await api(worker===1?'/facebook/connect':`/facebook/connect?worker=${worker}`,{});
+    await refresh();
+    toast(result.message);
+  });
+}
 document.addEventListener('click',event=>{
   const b=event.target.closest('button');if(!b||b.disabled||busy)return;
+  if(b.dataset.connectWorker)return void login(Number(b.dataset.connectWorker));
   if(b.dataset.nav){view=b.dataset.nav;location.hash=view;render();}
   if(b.dataset.filter){filter=b.dataset.filter;renderPosts();}
   if(b.dataset.detail)openDetail(b.dataset.detail,b.dataset.groupUrl||'');
@@ -190,11 +286,13 @@ document.addEventListener('click',event=>{
   if(b.dataset.confirmFbApproval){if(!confirm('Chỉ xác nhận khi bạn đã mở nhóm và thấy bài được duyệt, xuất hiện trong nhóm. Bài đang chờ duyệt chưa đủ điều kiện. Bạn xác nhận bài đã được duyệt?'))return;void action(async()=>{await api('/facebook/confirm-group-approval',{postId:detailId,url:b.dataset.confirmFbApproval,confirmed:true});await refresh();openDetail(detailId);toast('Đã xác nhận duyệt trên Facebook.');});}
   if(b.dataset.checkFbApproval){void action(async()=>{toast('MCP đang đọc trạng thái bài trên Facebook…');const result=await api('/facebook/check-group-approval',{postId:detailId,url:b.dataset.checkFbApproval});await refresh();openDetail(detailId);toast(result.message);});}
 });
-$('facebookLogin').onclick=login;
+$('facebookLogin').onclick=()=>login();
 window.addEventListener('hashchange',()=>{const next=location.hash.slice(1);if(['posts','calendar','stats','groups'].includes(next)){view=next;render();}});
 async function refresh(){
   const state=await api('/state');posts=state.posts;queue=state.queue;savedGroups=state.groups||[];groupLocks=state.groupLocks||[];
+  rejectedGroups=state.rejectedGroupUrls||[];
   configureGroups(savedGroups,{run:action,notify:toast,refresh,locks:groupLocks});
+  renderWorkers(state.workers);
   $('connectionError').hidden=true;document.querySelector('.local-status').innerHTML='<i></i> FastAPI đang kết nối';
   // Preserve search focus and any form input while polling.
   if(view==='posts'&&$('search')){renderBanner();renderPostList();$('navCount').textContent=posts.length;const c=counts();document.querySelectorAll('.filter-row [data-filter]').forEach(b=>b.querySelector('span').textContent=c[b.dataset.filter]);document.querySelectorAll('.summary-strip>div strong').forEach((el,i)=>el.textContent=[posts.length,c.pending_review,c.scheduled,c.published][i]);}

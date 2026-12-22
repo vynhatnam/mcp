@@ -21,6 +21,8 @@ def apply_observation(target, result):
     link = result.get('postUrl')
     if status in {'pending', 'approved', 'rejected', 'removed'} and result.get('evidence') == 'own_content_' + status and result.get('groupUrl') == target['url']:
         target.update(facebookApproval=status, approvalCheckStatus=status, facebookApprovalSource='mcp_observation')
+        if status == 'rejected':
+            target['everRejected'] = True
         if isinstance(link, str):
             group = urlparse(target['url']).path.strip('/').split('/')[-1]
             parsed = urlparse(link)

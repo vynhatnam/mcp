@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { inspectCode, resultData } from '../moderation.mjs';
 import { checkApproval } from '../check-approval.mjs';
+test('Automatic review leaves active login and verification pages untouched', async () => {
+  for (const [path, form] of [['/', true], ['/checkpoint/', false], ['/login/', false]]) {
+    const tool = async (action, { code }) => {
+      assert.equal(action, 'browser_run_code');
+      const page = { url: () => 'https://www.facebook.com' + path, locator: () => ({count: async () => Number(form)}) };
+      const result = await vm.runInNewContext('(' + code + ')')(page);
+      return {content:[{type:'text',text:'### Result\n' + JSON.stringify(result)}]};
+    };
+    assert.equal((await checkApproval(tool, {automatic:true})).status, 'login_required');
+  }
+});
 const input={caption:'Tuyển kỹ sư\nEmail: hr@example.com',groupUrl:'https://www.facebook.com/groups/123/',attemptedAt:'2027-01-01T10:00:00Z',authorUrl:'https://www.facebook.com/recruiter'};
 function fixture({text=input.caption,author=input.authorUrl,stamp='2027-01-01T10:00:02Z',pending=false,article=true}={}){
   const visible={getClientRects:()=>[{}]};

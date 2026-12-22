@@ -193,6 +193,9 @@ class Service:
             target = next((t for t in post['targets'] if t['url'] == url), None) if post else None
             if target is None or target['status'] not in {'submitted', 'uncertain'}:
                 raise ValueError('Chỉ kiểm tra bài đã gửi hoặc chưa rõ kết quả gửi.')
+            # A manual check can finish between polling and acquiring this lock.
+            if automatic and target.get('engagementStatus') == 'done':
+                return
             previous_approval = target.get('facebookApproval')
             self.browser_busy = True
             request = dict(url=url, caption=post['caption'], attemptedAt=target.get('attemptedAt'), submittedAt=target.get('submittedAt'), postUrl=target.get('facebookPostUrl'))
@@ -308,6 +311,7 @@ class Service:
             now = datetime.now(timezone.utc)
             candidates = [(p, t) for p in self.store.posts for t in p['targets']
                           if t['status'] in {'submitted', 'uncertain'}
+                          and t.get('engagementStatus') != 'done'
                           and (not t.get('approvalCheckedAt') or (now-parse_time(t['approvalCheckedAt'])).total_seconds() >= 600)]
             candidates.sort(key=lambda pair:pair[1].get('approvalCheckedAt') or '')
         if candidates:

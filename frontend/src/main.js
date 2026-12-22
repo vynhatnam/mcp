@@ -138,7 +138,9 @@ function openDetail(id, groupUrl){
     if(target.engagementNote)row.insertAdjacentHTML('beforeend',`<p>Thích & bình luận: ${esc(target.engagementNote)}</p>`);
     if(['submitted','uncertain'].includes(target.status)){
       if(target.facebookPostUrl)row.insertAdjacentHTML('beforeend',`<p><a href="${esc(target.facebookPostUrl)}" target="_blank" rel="noopener noreferrer">Mở đúng bài Facebook ↗</a></p>`);
-      row.insertAdjacentHTML('beforeend',`<p>${esc(target.approvalCheckNote||'Tự kiểm tra mỗi 10 phút khi trình duyệt đang mở và hàng chờ nghỉ.')}</p><button class="btn small outline" data-check-fb-approval="${esc(target.url)}" ${running?'disabled':''}>Kiểm tra bằng MCP</button>`);
+      const done=target.engagementStatus==='done';
+      const note=done?[target.approvalCheckNote,'Đã dừng kiểm tra tự động cho bài này trong nhóm.'].filter(Boolean).join(' '):target.approvalCheckNote||'Tự kiểm tra mỗi 10 phút khi trình duyệt đang mở và hàng chờ nghỉ.';
+      row.insertAdjacentHTML('beforeend',`<p>${esc(note)}</p><button class="btn small outline" data-check-fb-approval="${esc(target.url)}" ${running?'disabled':''}>${done?'Kiểm tra thủ công':'Kiểm tra bằng MCP'}</button>`);
     }
     if(target.status==='submitted'){
       if(['rejected','removed'].includes(target.facebookApproval))row.insertAdjacentHTML('beforeend','<p>Bài bị từ chối hoặc đã gỡ. Nhóm tiếp tục khóa; ứng dụng không tự gửi lại bài.</p>');

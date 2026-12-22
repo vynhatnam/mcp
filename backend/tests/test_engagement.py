@@ -5,6 +5,46 @@ from backend.service import Service
 
 
 class EngagementTests(unittest.IsolatedAsyncioTestCase):
+    async def test_poll_skips_completed_group_after_restart_but_checks_other_groups(self):
+        class Browser:
+            def __init__(self):
+                self.process = self
+                self.checked = []
+
+            def poll(self):
+                return None
+
+            async def call(self, action, **kwargs):
+                self.checked.append((action, kwargs['url']))
+                return {'data': {'status': 'unknown'}}
+
+        with tempfile.TemporaryDirectory() as folder:
+            done = 'https://www.facebook.com/groups/123/'
+            waiting = 'https://www.facebook.com/groups/456/'
+            store = Store(folder)
+            try:
+                store.posts.append({
+                    'id': 'test', 'status': 'published', 'caption': 'Test',
+                    'groupUrls': [done, waiting],
+                    'targets': [
+                        {'url': done, 'status': 'submitted', 'facebookApproval': 'approved', 'engagementStatus': 'done'},
+                        {'url': waiting, 'status': 'submitted', 'facebookApproval': 'pending'},
+                    ],
+                })
+                store.save()
+            finally:
+                store.close()
+            store = Store(folder)
+            try:
+                browser = Browser()
+                service = Service(store, browser)
+                await service.poll_approvals()
+                await service.poll_approvals()
+                await service.check_approval('test', done, automatic=True)
+                self.assertEqual(browser.checked, [('checkApproval', waiting)])
+            finally:
+                store.close()
+
     async def test_stats_transition_triggers_first_post_flow_once_then_polling_does_not_repeat_it(self):
         class Browser:
             calls=[]

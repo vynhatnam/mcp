@@ -1,0 +1,337 @@
+[
+  {
+    "id": "3dd2c0f6-9d82-4f35-8cd8-22bb196bfa16",
+    "input": {
+      "position": "🚀 SONION VIETNAM IS HIRING - ỨNG TUYỂN NGAY",
+      "positions": []
+    },
+    "caption": "🚀 SONION VIETNAM IS HIRING - ỨNG TUYỂN NGAY\n📍 Địa điểm làm việc: Khu Công Nghệ Cao, TP. Thủ Đức (Quận 9), TP.HCM\n\n1️⃣ Production Engineer (NPI): 1 năm kinh nghiệm, tốt nghiệp cá ngành kỹ thuật, tiếng anh tốt\n2️⃣  Process Development Engineer: yêu cầu kinh nghiệm phát triển Process mới/thử nghiệm/phát triển thiết kế sản phẩm/đặc tính và concept sản phẩm, đánh giá yêu cầu kỹ thuật, tiếng anh tốt\n\n\n📩 Ứng tuyển ngay bằng cách gửi CV về:\nEmail: LNV@sonion.com  - [Tên vị trí ứng tuyển - Họ và Tên]\n\nMô tả công việc bạn có tìm Sonion tuyển dụng + tên vị trí trên gg hoặc inbox\n\n#ProcessDevelopmentEngineer #ProcessEngineer #productionEngineer",
+    "groupUrls": [
+      "https://www.facebook.com/groups/581682752540529/",
+      "https://www.facebook.com/groups/720214084832924/",
+      "https://www.facebook.com/groups/996424307067851/",
+      "https://www.facebook.com/groups/868886877406966/",
+      "https://www.facebook.com/groups/kysumefpvietnam/"
+    ],
+    "intervalMinutes": 1,
+    "scheduleMode": "once",
+    "batchSize": 3,
+    "batchPauseMinutes": 30,
+    "dailyLimit": 12,
+    "status": "published",
+    "postingMode": "once",
+    "targets": [
+      {
+        "url": "https://www.facebook.com/groups/581682752540529/",
+        "status": "submitted",
+        "attemptedAt": "2026-12-22T13:20:15.063120+00:00",
+        "error": null,
+        "dispatchSlot": null,
+        "submittedAt": "2026-12-22T13:20:51.297265+00:00",
+        "facebookApproval": "pending",
+        "approvalCheckedAt": "2026-12-22T13:42:29.876052+00:00",
+        "approvalCheckNote": "Tìm thấy duy nhất toàn bộ nội dung bài trong mục Đang chờ của đúng nhóm. Nhóm tiếp tục khóa, không tự gửi lại.",
+        "approvalCheckStatus": "pending",
+        "facebookApprovalSource": "mcp_observation"
+      },
+      {
+        "url": "https://www.facebook.com/groups/720214084832924/",
+        "status": "submitted",
+        "attemptedAt": "2026-12-22T13:21:58.197905+00:00",
+        "error": null,
+        "dispatchSlot": null,
+        "submittedAt": "2026-12-22T13:22:30.493348+00:00",
+        "facebookApproval": "approved",
+        "approvalCheckedAt": "2026-12-22T13:43:23.414006+00:00",
+        "approvalCheckNote": "Tìm thấy duy nhất toàn bộ nội dung bài trong mục Đã đăng của đúng nhóm.",
+        "approvalCheckStatus": "approved",
+        "facebookApprovalSource": "mcp_observation",
+        "facebookApprovedAt": "2026-12-22T13:43:23.414038+00:00",
+        "engagementTriggeredAt": "2026-12-22T13:22:30.493378+00:00",
+        "engagementTriggeredFrom": "unverified",
+        "engagementSelection": "first_posted",
+        "engagementStatus": "done",
+        "engagementNote": "Đã thích và đã có bình luận: Quan tâm đến vị trí thì ib mình nhé",
+        "engagementOpenedVia": "view_in_group",
+        "facebookPostUrl": "https://www.facebook.com/groups/720214084832924/posts/3424090671111905/",
+        "facebookPostId": "3424090671111905",
+        "facebookPostBinding": "first_posted",
+        "facebookPostAttemptedAt": "2026-12-22T13:21:58.197905+00:00",
+        "engagementAttemptedAt": "2026-12-22T13:43:36.142497+00:00",
+        "engagementCompletedAt": "2026-12-22T13:43:41.860010+00:00"
+      },
+      {
+        "url": "https://www.facebook.com/groups/996424307067851/",
+        "status": "submitted",
+        "attemptedAt": "2026-12-22T13:23:38.498337+00:00",
+        "error": null,
+        "dispatchSlot": null,
+        "submittedAt": "2026-12-22T13:24:08.987039+00:00",
+        "facebookApproval": "approved",
+        "approvalCheckedAt": "2026-12-22T13:44:47.558115+00:00",
+        "approvalCheckNote": "### Ran Playwright code\n```js\nawait page.goto('https://www.facebook.com/me');\n```\n### Open tabs\nNo open tabs. Navigate to a URL to create one.\n### Error\nNo open tabs. The page was closed before a snapshot could be captured.\n### Events\n- Current tab was closed: https://www.facebook.com/long.padilla.2000/",
+        "approvalCheckStatus": "unknown",
+        "facebookApprovalSource": "mcp_observation",
+        "facebookApprovedAt": "2026-12-22T13:34:43.436956+00:00",
+        "engagementTriggeredAt": "2026-12-22T13:24:08.987110+00:00",
+        "engagementTriggeredFrom": "unverified",
+        "engagementSelection": "first_posted",
+        "engagementStatus": "waiting",
+        "engagementNote": "Đang chờ tự lấy link bài: Đã bấm Xem trong nhóm nhưng chưa xác định được đúng hộp bài viết để bình luận."
+      },
+      {
+        "url": "https://www.facebook.com/groups/868886877406966/",
+        "status": "submitted",
+        "attemptedAt": "2026-12-22T13:25:17.653228+00:00",
+        "error": null,
+        "dispatchSlot": null,
+        "submittedAt": "2026-12-22T13:25:48.496447+00:00",
+        "facebookApproval": "approved",
+        "approvalCheckedAt": "2026-12-22T13:37:49.456938+00:00",
+        "approvalCheckNote": "Tìm thấy duy nhất toàn bộ nội dung bài trong mục Đã đăng của đúng nhóm.",
+        "approvalCheckStatus": "approved",
+        "facebookApprovalSource": "mcp_observation",
+        "facebookApprovedAt": "2026-12-22T13:37:49.456955+00:00",
+        "engagementTriggeredAt": "2026-12-22T13:25:48.496478+00:00",
+        "engagementTriggeredFrom": "unverified",
+        "engagementSelection": "first_posted",
+        "engagementStatus": "waiting",
+        "engagementNote": "Đã bấm Thích. Chờ kiểm tra lại bài để tiếp tục bình luận.",
+        "engagementOpenedVia": "view_in_group",
+        "facebookPostUrl": "https://www.facebook.com/groups/868886877406966/posts/1972542047041438/",
+        "facebookPostId": "1972542047041438",
+        "facebookPostBinding": "first_posted",
+        "facebookPostAttemptedAt": "2026-12-22T13:25:17.653228+00:00",
+        "engagementAttemptedAt": "2026-12-22T13:38:02.206646+00:00",
+        "commentOnly": true
+      },
+      {
+        "url": "https://www.facebook.com/groups/kysumefpvietnam/",
+        "status": "submitted",
+        "attemptedAt": "2026-12-22T13:26:56.241539+00:00",
+        "error": null,
+        "dispatchSlot": null,
+        "submittedAt": "2026-12-22T13:27:31.759890+00:00",
+        "facebookApproval": "approved",
+        "approvalCheckedAt": "2026-12-22T13:41:46.758802+00:00",
+        "approvalCheckNote": "Tìm thấy duy nhất toàn bộ nội dung bài trong mục Đã đăng của đúng nhóm.",
+        "approvalCheckStatus": "approved",
+        "facebookApprovalSource": "mcp_observation",
+        "facebookApprovedAt": "2026-12-22T13:41:46.758821+00:00",
+        "engagementTriggeredAt": "2026-12-22T13:27:31.759921+00:00",
+        "engagementTriggeredFrom": "unverified",
+        "engagementSelection": "first_posted",
+        "engagementStatus": "done",
+        "engagementNote": "Đã thích và đã có bình luận: Quan tâm đến vị trí thì ib mình nhé",
+        "engagementOpenedVia": "view_in_group",
+        "facebookPostUrl": "https://www.facebook.com/groups/kysumefpvietnam/posts/1230860802935755/",
+        "facebookPostId": "1230860802935755",
+        "facebookPostBinding": "first_posted",
+        "facebookPostAttemptedAt": "2026-12-22T13:26:56.241539+00:00",
+        "engagementAttemptedAt": "2026-12-22T13:41:57.499506+00:00",
+        "commentOnly": true,
+        "engagementCompletedAt": "2026-12-22T13:42:03.593923+00:00"
+      }
+    ],
+    "image": null,
+    "mode": "manual",
+    "createdAt": "2026-12-22T13:19:54.610161+00:00",
+    "updatedAt": "2026-12-22T13:19:57.399218+00:00",
+    "approvedRevision": "2284a55f8919973c9d0d867ad2eee43d9d0b47c1e1c2d4fd9a0f0113a4965e4a",
+    "scheduledAt": null,
+    "scheduleRevision": null,
+    "dispatchSlot": null,
+    "approvedAt": "2026-12-22T13:19:59.261539+00:00",
+    "note": null,
+    "publishedAt": "2026-12-22T13:27:31.759915+00:00"
+  },
+  {
+    "id": "64743ccd-8c57-4985-8072-1e8bf0fc8636",
+    "input": {
+      "position": "🚀 SONION VIETNAM IS HIRING - ỨNG TUYỂN NGAY",
+      "positions": []
+    },
+    "caption": "🚀 SONION VIETNAM IS HIRING - ỨNG TUYỂN NGAY\n📍 Địa điểm làm việc: Khu Công Nghệ Cao, TP. Thủ Đức (Quận 9), TP.HCM\n\n1️⃣ Production Engineer (NPI): 1 năm kinh nghiệm, tốt nghiệp cá ngành kỹ thuật, tiếng anh tốt\n2️⃣  Process Development Engineer: yêu cầu kinh nghiệm phát triển Process mới/thử nghiệm/phát triển thiết kế sản phẩm/đặc tính và concept sản phẩm, đánh giá yêu cầu kỹ thuật, tiếng anh tốt\n\n📩 Ứng tuyển ngay bằng cách gửi CV về:\nEmail: LNV@sonion.com  - [Tên vị trí ứng tuyển - Họ và Tên]\n\nMô tả công việc bạn có tìm Sonion tuyển dụng + tên vị trí trên gg hoặc inbox\n\n#ProcessDevelopmentEngineer #ProcessEngineer #productionEngineer",
+    "groupUrls": [
+      "https://www.facebook.com/groups/581682752540529/",
+      "https://www.facebook.com/groups/868886877406966/",
+      "https://www.facebook.com/groups/kysumefpvietnam/",
+      "https://www.facebook.com/groups/3459541894360631/",
+      "https://www.facebook.com/groups/kysucodienmevietnam/"
+    ],
+    "intervalMinutes": 1,
+    "scheduleMode": "default",
+    "batchSize": 3,
+    "batchPauseMinutes": 30,
+    "dailyLimit": 12,
+    "status": "deleted",
+    "postingMode": "automatic",
+    "targets": [
+      {
+        "url": "https://www.facebook.com/groups/581682752540529/",
+        "status": "pending"
+      },
+      {
+        "url": "https://www.facebook.com/groups/868886877406966/",
+        "status": "pending"
+      },
+      {
+        "url": "https://www.facebook.com/groups/kysumefpvietnam/",
+        "status": "pending"
+      },
+      {
+        "url": "https://www.facebook.com/groups/3459541894360631/",
+        "status": "pending"
+      },
+      {
+        "url": "https://www.facebook.com/groups/kysucodienmevietnam/",
+        "status": "pending"
+      }
+    ],
+    "image": null,
+    "mode": "manual",
+    "createdAt": "2026-12-22T13:03:42.373101+00:00",
+    "updatedAt": "2026-12-22T13:05:12.242369+00:00",
+    "approvedRevision": null,
+    "scheduledAt": null,
+    "scheduleRevision": null,
+    "dispatchSlot": null,
+    "note": null,
+    "approvedAt": "2026-12-22T13:05:15.096517+00:00",
+    "deletedAt": "2026-12-22T13:19:04.136846+00:00"
+  },
+  {
+    "id": "624e6ea5-746c-45e2-8216-edde7b275707",
+    "input": {
+      "position": "🚀 SONION VIETNAM IS HIRING - ỨNG TUYỂN NGAY",
+      "positions": []
+    },
+    "caption": "🚀 SONION VIETNAM IS HIRING - ỨNG TUYỂN NGAY\n📍 Địa điểm làm việc: Khu Công Nghệ Cao, TP. Thủ Đức (Quận 9), TP.HCM\n\n1️⃣ Production Engineer) (NPI: 1 năm kinh nghiệm, tốt nghiệp cá ngành kỹ thuật, tiếng anh tốt\n2️⃣  Process Development Engineer: yêu cầu kinh nghiệm phát triển Process mới/thử nghiệm/phát triển thiết kế sản phẩm/đặc tính và concept sản phẩm, đánh giá yêu cầu kỹ thuật, tiếng anh tốt\n\n\n📩 Ứng tuyển ngay bằng cách gửi CV về:\nEmail: LNV@sonion.com  - [Tên vị trí ứng tuyển - Họ và Tên]\n\nMô tả công việc bạn có tìm Sonion tuyển dụng + tên vị trí trên gg hoặc inbox\n\n#ProcessDevelopmentEngineer #ProcessEngineer #productionEngineer",
+    "groupUrls": [
+      "https://www.facebook.com/groups/2883200301758596/"
+    ],
+    "intervalMinutes": 3,
+    "status": "published",
+    "targets": [
+      {
+        "url": "https://www.facebook.com/groups/2883200301758596/",
+        "status": "submitted",
+        "attemptedAt": "2026-12-14T15:24:55.575591+00:00",
+        "error": null,
+        "submittedAt": "2026-12-14T15:25:00.935337+00:00",
+        "approvalCheckedAt": "2026-12-22T13:38:46.724029+00:00",
+        "approvalCheckNote": "Đã kiểm tra cả 4 mục Đang chờ, Đã đăng, Bị từ chối, Đã gỡ nhưng chưa nhận diện đủ nội dung đúng bài. Không suy đoán trạng thái.",
+        "approvalCheckStatus": "unknown",
+        "facebookApproval": "rejected",
+        "facebookApprovalSource": "mcp_observation"
+      }
+    ],
+    "image": null,
+    "mode": "manual",
+    "createdAt": "2026-12-14T15:23:15.968698+00:00",
+    "updatedAt": "2026-12-14T15:24:30.979659+00:00",
+    "approvedRevision": "7e8e391cc88764601db9fd244497fbfddc99a8ad28fb4322117f9aa739b792a3",
+    "scheduledAt": null,
+    "scheduleRevision": null,
+    "approvedAt": "2026-12-14T15:24:34.381936+00:00",
+    "note": null,
+    "publishedAt": "2026-12-14T15:25:00.935355+00:00",
+    "postingMode": "once"
+  },
+  {
+    "id": "4666f08c-e625-43cf-8688-4835724e6e4a",
+    "input": {
+      "position": "🚀 SONION VIETNAM IS HIRING - ỨNG TUYỂN NGAY",
+      "positions": []
+    },
+    "caption": "🚀 SONION VIETNAM IS HIRING - ỨNG TUYỂN NGAY\n📍 Địa điểm làm việc: Khu Công Nghệ Cao, TP. Thủ Đức (Quận 9), TP.HCM\n\n1️⃣ Production Engineer) (NPI: 1 năm kinh nghiệm, tốt nghiệp cá ngành kỹ thuật, tiếng anh tốt\n2️⃣  Process Development Engineer: yêu cầu kinh nghiệm phát triển Process mới/thử nghiệm/phát triển thiết kế sản phẩm/đặc tính và concept sản phẩm, đánh giá yêu cầu kỹ thuật, tiếng anh tốt\n\n\n📩 Ứng tuyển ngay bằng cách gửi CV về:\nEmail: LNV@sonion.com  - [Tên vị trí ứng tuyển - Họ và Tên]\n\nMô tả công việc bạn có tìm Sonion tuyển dụng + tên vị trí trên gg hoặc inbox\n\n#ProcessDevelopmentEngineer #ProcessEngineer #productionEngineer",
+    "groupUrls": [
+      "https://www.facebook.com/groups/2883200301758596/"
+    ],
+    "intervalMinutes": 3,
+    "status": "deleted",
+    "targets": [
+      {
+        "url": "https://www.facebook.com/groups/2883200301758596/",
+        "status": "pending"
+      }
+    ],
+    "image": null,
+    "mode": "manual",
+    "createdAt": "2026-12-14T15:02:07.295776+00:00",
+    "updatedAt": "2026-12-14T15:02:07.295800+00:00",
+    "approvedRevision": null,
+    "scheduledAt": null,
+    "deletedAt": "2026-12-14T15:22:50.230197+00:00",
+    "scheduleRevision": null,
+    "postingMode": "once"
+  },
+  {
+    "id": "8fe5fea9-a504-44d8-b427-eb50b2d47a58",
+    "input": {
+      "position": "Nhân viên A",
+      "company": "A",
+      "location": "A",
+      "salary": "A",
+      "contact": "A",
+      "details": "A",
+      "style": "Chuyên nghiệp & gần gũi"
+    },
+    "groupUrl": "https://www.facebook.com/groups/2883200301758596/",
+    "caption": "📣 TUYỂN DỤNG NHÂN VIÊN A\n🏢 A\n📍 Địa điểm: A\n💰 Thu nhập: A\n\nA\n\n📩 Ứng tuyển: A\n#TuyenDung #ViecLam",
+    "image": "8fe5fea9-a504-44d8-b427-eb50b2d47a58.svg",
+    "mode": "demo",
+    "status": "deleted",
+    "createdAt": "2026-12-14T13:17:14.008Z",
+    "approvedRevision": null,
+    "groupUrls": [
+      "https://www.facebook.com/groups/2883200301758596/"
+    ],
+    "targets": [
+      {
+        "url": "https://www.facebook.com/groups/2883200301758596/",
+        "status": "pending",
+        "attemptedAt": "2026-12-14T13:17:14.008Z"
+      }
+    ],
+    "intervalMinutes": 3,
+    "scheduledAt": null,
+    "deletedAt": "2026-12-14T15:01:47.112031+00:00",
+    "scheduleRevision": null,
+    "postingMode": "once"
+  },
+  {
+    "id": "20149ac7-abdb-415b-8e7a-5ae340f2927f",
+    "input": {
+      "position": "Nhân viên A",
+      "company": "A",
+      "location": "A",
+      "salary": "A",
+      "contact": "A",
+      "details": "dsfsdfsd",
+      "style": "Chuyên nghiệp & gần gũi"
+    },
+    "groupUrl": "https://www.facebook.com/groups/2883200301758596/",
+    "caption": "📣 TUYỂN DỤNG NHÂN VIÊN A\n🏢 A\n📍 Địa điểm: A\n💰 Thu nhập: A\n\ndsfsdfsd\n\n📩 Ứng tuyển: A\n#TuyenDung #ViecLam",
+    "image": "20149ac7-abdb-415b-8e7a-5ae340f2927f.svg",
+    "mode": "demo",
+    "status": "deleted",
+    "createdAt": "2026-12-14T13:17:36.947Z",
+    "approvedRevision": null,
+    "groupUrls": [
+      "https://www.facebook.com/groups/2883200301758596/"
+    ],
+    "targets": [
+      {
+        "url": "https://www.facebook.com/groups/2883200301758596/",
+        "status": "pending",
+        "attemptedAt": "2026-12-14T13:17:36.947Z"
+      }
+    ],
+    "intervalMinutes": 3,
+    "scheduledAt": null,
+    "deletedAt": "2026-12-14T15:01:51.063542+00:00",
+    "scheduleRevision": null,
+    "postingMode": "once"
+  }
+]

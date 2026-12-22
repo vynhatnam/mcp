@@ -1,6 +1,8 @@
 import { resultData } from './moderation.mjs';
 
 export const FOLLOWUP_COMMENT = 'Quan tâm đến vị trí thì ib mình nhé';
+export const LIKE_LABEL = /^(Like|Thích|Bày tỏ cảm xúc Thích về bài viết.*)$/i;
+export const UNLIKE_LABEL = /^(Unlike|Bỏ thích|Remove Like|Gỡ Thích khỏi bài viết.*|Thay đổi cảm xúc Thích trên bài viết.*|(?:Gỡ|Xóa) cảm xúc Thích(?: (?:về|khỏi|trên) bài viết.*)?)$/i;
 
 export async function engagePost(browserTool, input) {
   if(input.verifiedPosted!==true)throw new Error('Cần kết quả quét Đã đăng trước khi tương tác.');
@@ -44,11 +46,7 @@ export function interactionCode(input) {
         const dialog=scopes[0];
         if(!dialog.getClientRects().length)return;
         dialog.setAttribute('data-recruit-comment-dialog','true');
-        const post=[...dialog.querySelectorAll('[role="article"]')].find(article=>
-          article.getClientRects().length &&
-          [...article.querySelectorAll('button,[role="button"]')].some(button=>
-            /^(Like|Thích|Unlike|Bỏ thích|Remove Like|Gỡ cảm xúc Thích)$/i.test(norm(button.getAttribute('aria-label')||button.innerText))));
-        (post||dialog).setAttribute('data-recruit-followup','true');
+        dialog.setAttribute('data-recruit-followup','true');
         return;
       }
       const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(d=>d.getClientRects().length&&[...d.querySelectorAll('[data-ad-preview="message"],[data-ad-comet-preview="message"],[dir="auto"]')].some(e=>norm(read(e))===norm(caption)));
@@ -76,33 +74,48 @@ export function interactionCode(input) {
     const article=articles.first();
     const dialog=page.locator('[data-recruit-comment-dialog="true"]');
     const commentScope=await dialog.count()===1?dialog:article;
-    const unlike=article.getByRole('button',{name:/^(Unlike|Bỏ thích|Remove Like|Gỡ cảm xúc Thích)$/i});
+    const unlike=article.getByRole('button',{name:${UNLIKE_LABEL}});
     if(!await unlike.count()){
-      const like=article.getByRole('button',{name:/^(Like|Thích)$/i});
-      if(await like.count()!==1)throw new Error('Không tìm thấy duy nhất nút Thích của bài.');
+      const like=article.getByRole('button',{name:${LIKE_LABEL}});
+      if(await like.count()!==1)return {status:'blocked',reason:'Chưa xác định được duy nhất nút Thích của bài.'};
       if(await like.getAttribute('aria-pressed')!=='true'){
+        if(${Boolean(input.commentOnly)})return {status:'blocked',reason:'Chờ xác nhận bài đã được thích trước khi tiếp tục bình luận.'};
         await like.click();
         await page.waitForFunction(()=>{
           const card=document.querySelector('[data-recruit-followup="true"]');
           return card&&[...card.querySelectorAll('button,[role="button"]')].some(b=>{
             const label=(b.getAttribute('aria-label')||b.innerText||'').trim();
-            return /^(Unlike|Bỏ thích|Remove Like|Gỡ cảm xúc Thích)$/i.test(label)||(/^(Like|Thích)$/i.test(label)&&b.getAttribute('aria-pressed')==='true');
+            return ${UNLIKE_LABEL}.test(label)||(${LIKE_LABEL}.test(label)&&b.getAttribute('aria-pressed')==='true');
           });
-        },null,{timeout:5000});
+        },null,{timeout:5000}).catch(error=>{
+          if(error.name!=='TimeoutError')throw error;
+        });
+        if(!await unlike.count()&&!await article.getByRole('button',{name:${LIKE_LABEL},pressed:true}).count()){
+          return {status:'like_unverified'};
+        }
       }
     }
     const text=${JSON.stringify(FOLLOWUP_COMMENT)};
     // Existing text is enough to skip a send; never risk a duplicate comment.
     if(await commentScope.getByText(text,{exact:true}).count())return {status:'done',like:'liked',comment:'already_present'};
-    const box=commentScope.getByRole('textbox',{name:/^(Write a comment|Comment as|Viết bình luận|Bình luận dưới tên)/i});
+    const editorName=/^(Write a comment|Comment as|Viết bình luận|Bình luận dưới tên)/i;
+    const box=commentScope.getByRole('textbox',{name:editorName}).or(commentScope.getByPlaceholder(editorName)).filter({visible:true});
     if(!await box.count()){
-      const comment=article.getByRole('button',{name:/^(Comment|Bình luận|Viết bình luận)$/i});
+      const comment=article.getByRole('button',{name:/^(Comment|Bình luận|Viết bình luận|Bình luận về bài viết của .+)$/i});
       if(await comment.count()===1){await comment.click();await box.first().waitFor({state:'visible',timeout:5000});}
     }
     if(await box.count()!==1||!await box.isEditable())throw new Error('Chưa có ô bình luận duy nhất trên đúng bài.');
-    await box.fill(text);
+    if(await box.evaluate(el=>(el.value??el.innerText??'').trim()))throw new Error('Ô bình luận đang có nội dung soạn dở.');
+    await box.click();
+    if(!await box.evaluate(el=>el===document.activeElement||el.contains(document.activeElement)))throw new Error('Chưa đặt được con trỏ vào ô bình luận.');
+    await page.keyboard.insertText(text);
+    if(await box.evaluate(el=>(el.value??el.innerText??'').trim())!==text)throw new Error('Ô bình luận chưa nhận đủ nội dung.');
     await box.press('Enter');
-    await commentScope.getByText(text,{exact:true}).first().waitFor({state:'visible',timeout:10000});
+    await page.waitForFunction(text=>{
+      const scope=document.querySelector('[data-recruit-comment-dialog]')||document.querySelector('[data-recruit-followup]');
+      return scope&&[...scope.querySelectorAll('*')].some(el=>el.getClientRects().length&&
+        !el.closest('[contenteditable="true"],[role="textbox"]')&&!el.querySelector('[contenteditable="true"],[role="textbox"]')&&el.innerText?.trim()===text);
+    },text,{timeout:10000});
     return {status:'done',like:'liked',comment:'sent'};
   }`;
 }

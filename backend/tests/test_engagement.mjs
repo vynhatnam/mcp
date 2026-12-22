@@ -40,6 +40,81 @@ test('First posted card opens and comments without expanding its caption',async(
   }finally{await browser.close();}
 });
 
+test('Delayed Vietnamese post dialog with icon buttons likes and comments once',async()=>{
+  const {chromium}=await import('playwright');
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const page=await browser.newPage();
+    await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:`
+      <meta charset="utf-8"><main role="main"><button>Mới nhất trước</button>
+      <section><h2>Long</h2><div dir="auto">Bài mới</div><button onclick="openPost()">Xem trong nhóm</button></section></main>
+      <script>
+        function openPost(){
+          const shell=document.createElement('div');
+          shell.setAttribute('role','dialog');
+          shell.textContent='Đang tải';
+          document.body.append(shell);
+          setTimeout(()=>{
+            shell.innerHTML='<div role="dialog"><h2>Bài viết của Nhật Long</h2><button aria-label="Bày tỏ cảm xúc Thích về bài viết của Nhật Long">♡</button><div role="textbox" contenteditable="true" aria-label="Bình luận dưới tên Long"></div></div>';
+            const like=shell.querySelector('button');
+            like.onclick=()=>{
+              window.likes=(window.likes||0)+1;
+              like.setAttribute('aria-label','Gỡ Thích khỏi bài viết của Nhật Long');
+            };
+            const box=shell.querySelector('[role=textbox]');
+            box.onkeydown=e=>{
+              if(e.key!=='Enter')return;
+              e.preventDefault();
+              const comment=document.createElement('p');
+              comment.textContent=box.textContent;
+              box.textContent='';
+              setTimeout(()=>box.after(comment),100);
+            };
+          },200);
+        }
+      </script>`}));
+    const tool=async(name,args)=>{
+      if(name==='browser_navigate')return page.goto(args.url);
+      const data=await (0,eval)('('+args.code+')')(page);
+      return {content:[{type:'text',text:'### Result\n'+JSON.stringify(data)}]};
+    };
+    const input={groupUrl:'https://www.facebook.com/groups/123/',verifiedPosted:true,selectionMode:'first_posted'};
+    const opened=await resolvePostLink(tool,input);
+    assert.equal(opened.status,'opened');
+    const request={...input,useOpenedPost:true,useFirstPostedDialog:true,openedUrl:opened.openedUrl};
+    assert.equal((await engagePost(tool,request)).comment,'sent');
+    await page.locator('p').evaluate(el=>el.remove());
+    assert.equal((await engagePost(tool,{...request,commentOnly:true})).comment,'sent');
+    assert.equal((await engagePost(tool,request)).comment,'already_present');
+    assert.equal(await page.evaluate(()=>window.likes),1);
+    assert.deepEqual(await page.locator('p').allTextContents(),[FOLLOWUP_COMMENT]);
+    // Reopen a compact post panel without a dialog role, with a separate feed button.
+    await page.evaluate(()=>{
+      document.querySelector('[role=dialog]').remove();
+      document.querySelector('main').insertAdjacentHTML('beforeend','<button id="outside" aria-label="Thích">♡</button>');
+      document.body.insertAdjacentHTML('beforeend','<section><h2>Bài viết của Nhật Long</h2><button id="inside" aria-label="Bày tỏ cảm xúc Thích về bài viết của Nhật Long">♡</button><input placeholder="Bình luận dưới tên Long"></section>');
+      document.querySelector('#outside').onclick=()=>window.wrongPost=true;
+      document.querySelector('#inside').onclick=function(){this.setAttribute('aria-pressed','true')};
+      document.querySelector('input').onkeydown=function(e){
+        if(e.key==='Enter'){
+          const p=document.createElement('p');
+          p.textContent=this.value;
+          this.value='';
+          this.after(p);
+        }
+      };
+    });
+    const {markOpenedDialog}=await import('../post-link.mjs');
+    const {LIKE_LABEL,UNLIKE_LABEL}=await import('../engagement.mjs');
+    const panel=await page.evaluate(markOpenedDialog,{...input,like:LIKE_LABEL.source,unlike:UNLIKE_LABEL.source});
+    assert.equal(panel.opened,true);
+    assert.equal((await engagePost(tool,request)).comment,'sent');
+    assert.equal(await page.locator('#inside').getAttribute('aria-pressed'),'true');
+    assert.equal(await page.evaluate(()=>window.wrongPost),undefined);
+    assert.deepEqual(await page.locator('p').allTextContents(),[FOLLOWUP_COMMENT]);
+  }finally{await browser.close();}
+});
+
 test('No write tool call without exact verified post identity',async()=>{
   const input={groupUrl:'https://www.facebook.com/groups/123/',postUrl:'https://www.facebook.com/groups/123/posts/45/',caption:'Content'};
   let writes=0;

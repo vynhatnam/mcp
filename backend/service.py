@@ -21,6 +21,13 @@ class Service:
             post['postingMode'] = posting_mode(post)
             post.setdefault("scheduledAt", None)
             for target in post["targets"]:
+                # The old 5s wait ran after Like and strictly before the comment editor.
+                if (target.get('engagementStatus') == 'uncertain'
+                        and target.get('engagementSelection') == 'first_posted'
+                        and target.get('engagementOpenedVia') == 'view_in_group'
+                        and 'TimeoutError: page.waitForFunction: Timeout 5000ms exceeded.' in target.get('engagementNote', '')):
+                    target.update(engagementStatus='waiting', commentOnly=True,
+                                  engagementNote='Đã bấm Thích. Chờ kiểm tra lại bài để tiếp tục bình luận.')
                 if target.get('engagementStatus') == 'uncertain' and 'Chưa xác minh được đúng tác giả, nội dung, thời điểm và mã bài để tương tác.' in target.get('engagementNote', ''):
                     # Old worker failed at its preflight before any click or comment.
                     target.update(engagementStatus='waiting', engagementNote='Chờ quét Đã đăng để mở đúng bài và tương tác.')
@@ -48,7 +55,8 @@ class Service:
         return self.next_plan(post).when
 
     def next_plan(self, post, earliest=None):
-        return plan_next(self.store.posts, post, earliest or datetime.now(timezone.utc), self.queue.get('dispatchSlot'))
+        return plan_next(self.store.posts, post, earliest or datetime.now(timezone.utc),
+                         self.queue.get('dispatchSlot'), immediate=post.get('dispatchImmediately', False))
 
     def park(self, post, plan):
         post.update(status='scheduled', scheduledAt=plan.when.isoformat(), scheduleRevision=revision(post), dispatchSlot=plan.slot)
@@ -71,11 +79,14 @@ class Service:
         if any(duplicates(self.store.posts, post, t["url"]) for t in remaining):
             raise ValueError("Nội dung này đã gửi trong cùng nhóm trong 24 giờ hoặc chưa rõ kết quả. Đã chặn đăng trùng.")
 
-    def start_post(self, post):
+    def start_post(self, post, *, immediate=False):
         self.check_start(post)
         now = datetime.now(timezone.utc)
-        plan = plan_next(self.store.posts, post, now, post.get('dispatchSlot'))
-        if (plan.when - now).total_seconds() > 60 and (posting_mode(post) == 'automatic' or plan.when.astimezone(VIETNAM).date() != now.astimezone(VIETNAM).date()):
+        plan = plan_next(self.store.posts, post, now, post.get('dispatchSlot'), immediate=immediate)
+        post['dispatchImmediately'] = immediate
+        post['scheduleRequestedAt'] = None
+        waits_for_slot = not immediate and posting_mode(post) == 'automatic'
+        if (plan.when - now).total_seconds() > 60 and (waits_for_slot or plan.when.astimezone(VIETNAM).date() != now.astimezone(VIETNAM).date()):
             self.park(post, plan)
             self.store.save()
             return
@@ -97,7 +108,7 @@ class Service:
                 try:
                     if post.get("scheduleRevision") != revision(post):
                         raise ValueError("Bản đã lên lịch khác bản được duyệt.")
-                    self.start_post(post)
+                    self.start_post(post, immediate=post.get('dispatchImmediately', False))
                 except ValueError as error:
                     post.update(status="approved", scheduledAt=None, scheduleRevision=None, note=str(error))
                     self.store.save()
@@ -266,8 +277,15 @@ class Service:
         target.update(engagementStatus='started', engagementAttemptedAt=now_iso(), engagementNote='Đang xác minh đúng bài để thích và bình luận.')
         self.store.save()
         try:
-            result = await self.browser.call('engagePost', groupUrl=target['url'], postUrl=link, caption=post['caption'], attemptedAt=target.get('attemptedAt'), verifiedPosted=True, openedPostToken=opened_token)
+            result = await self.browser.call('engagePost', groupUrl=target['url'], postUrl=link, caption=post['caption'],
+                                             attemptedAt=target.get('attemptedAt'), verifiedPosted=True,
+                                             openedPostToken=opened_token, commentOnly=target.get('commentOnly', False))
             data = (result or {}).get('data') or {}
+            if data.get('status') == 'like_unverified':
+                target.update(engagementStatus='waiting', commentOnly=True,
+                              engagementNote='Đã bấm Thích. Chờ kiểm tra lại bài để tiếp tục bình luận.')
+                self.store.save()
+                return
             if data.get('status') == 'blocked':
                 target.update(engagementStatus='waiting', engagementNote=data.get('reason') or 'Chưa mở được đúng bài để tương tác. Chờ lượt quét tiếp theo.')
                 self.store.save()

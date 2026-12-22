@@ -36,20 +36,21 @@ def daily_used(posts, day):
     return sum(parse_time(t['attemptedAt']).astimezone(VIETNAM).date() == day for t in attempts(posts))
 
 
-def plan_next(posts, post, earliest, active_slot=None):
+def plan_next(posts, post, earliest, active_slot=None, *, immediate=False):
     due = earliest.astimezone(VIETNAM)
     history = attempts(posts)
+    mode = posting_mode(post)
     for target in history:
         stamp = target.get('submittedAt') or target['attemptedAt']
         due = max(due, parse_time(stamp).astimezone(VIETNAM) + timedelta(minutes=post.get('intervalMinutes', INTERVAL_MINUTES)))
-    if posting_mode(post) == 'batch':
+    if mode == 'batch':
         own = attempts([post])
         if own and len(own) % post.get('batchSize', 3) == 0:
             last = max(parse_time(t.get('submittedAt') or t['attemptedAt']) for t in own)
             due = max(due, last.astimezone(VIETNAM) + timedelta(minutes=post.get('batchPauseMinutes', 30)))
     while daily_used(posts, due.date()) >= daily_limit(post):
         due = datetime.combine(due.date() + timedelta(days=1), datetime.min.time(), VIETNAM)
-    if posting_mode(post) in {'once', 'batch'}:
+    if immediate or mode in {'once', 'batch'}:
         return Plan(due.astimezone(timezone.utc))
     if active_slot:
         start = parse_time(active_slot).astimezone(VIETNAM)

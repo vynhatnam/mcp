@@ -182,6 +182,19 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.client.post(base+'/cancel-schedule',json={}).json()['post']['status'],'approved')
         self.assertEqual(self.browser.calls,[])
 
+    def test_start_now_replaces_future_schedule_for_five_groups(self):
+        post = self.create(groupUrls=[f'https://www.facebook.com/groups/now{i}/' for i in range(5)])
+        self.approve(post)
+        base = f"/api/posts/{post['id']}"
+        future = datetime.now(timezone.utc) + timedelta(days=1)
+        scheduled = self.client.post(base+'/schedule', json={'confirmed': True, 'scheduledAt': future.isoformat()})
+        self.assertEqual(datetime.fromisoformat(scheduled.json()['post']['scheduleRequestedAt']), future)
+        result = self.client.post(base+'/start', json={'confirmed': True, 'immediate': True}).json()
+        self.assertTrue(result['queue']['running'])
+        self.assertIsNone(result['post']['scheduledAt'])
+        self.assertIsNone(result['queue']['dispatchSlot'])
+        self.assertLessEqual(datetime.fromisoformat(result['queue']['nextAt']), datetime.now(timezone.utc))
+
     def test_four_group_mode_and_schedule_are_enforced_by_api(self):
         from backend.posting_policy import VIETNAM
         urls=[f'https://www.facebook.com/groups/policy{i}/' for i in range(4)]

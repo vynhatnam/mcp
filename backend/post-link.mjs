@@ -1,4 +1,5 @@
 import { resultData } from './moderation.mjs';
+import { LIKE_LABEL, UNLIKE_LABEL } from './engagement.mjs';
 
 export function canonicalPostUrl(value, groupUrl) {
   try {
@@ -57,9 +58,15 @@ export async function resolvePostLink(browserTool,input){
     const opened=resultData(await browserTool('browser_run_code',{code:`async(page)=>{
       const button=page.locator('[data-recruit-view-group="true"]');
       if(await button.count()!==1)return {opened:false};
-      if(${first}&&await page.locator('[role="dialog"]:visible').count())return {opened:false};
+      if(${first}&&await page.locator('[role="dialog"]:visible,[aria-modal="true"]:visible').count())return {opened:false,reason:'Đang có cửa sổ khác trước khi mở bài.'};
       await button.scrollIntoViewIfNeeded({timeout:5000});
       await button.click({timeout:5000});
+      if(${first}){
+        const input=${JSON.stringify({groupUrl:input.groupUrl,selectionMode:input.selectionMode,like:LIKE_LABEL.source,unlike:UNLIKE_LABEL.source})};
+        const mark=${markOpenedDialog.toString()};
+        await page.waitForFunction(mark,input,{timeout:12000}).catch(()=>{});
+        return await page.evaluate(mark,input)||{opened:false,reason:'Chưa thấy một cửa sổ bài viết duy nhất có nút Thích trong nhóm vừa mở.'};
+      }
       await page.getByRole('dialog').last().waitFor({state:'visible',timeout:5000}).catch(()=>{});
       const more=page.getByRole('dialog').last().getByRole('button',{name:/^(See more|Xem thêm)$/i});
       for(let i=0;!${first}&&i<6 && await more.count();i++){
@@ -72,7 +79,7 @@ export async function resolvePostLink(browserTool,input){
     if(links.length>1)return {status:'blocked',reason:'Hộp bài viết có nhiều mã bài; chưa bình luận.'};
     if(opened.opened)return {status:'opened',binding,openedUrl:opened.url,...(links.length?{postUrl:links[0]}:{})};
     if(!first&&links.length===1)return {status:'resolved',binding,postUrl:links[0]};
-    return {status:'blocked',reason:'Đã bấm Xem trong nhóm nhưng chưa xác định được đúng hộp bài viết để bình luận.'};
+    return {status:'blocked',reason:opened.reason||'Đã bấm Xem trong nhóm nhưng chưa xác định được đúng hộp bài viết để bình luận.'};
   }
   if(candidate.postUrl)return {...candidate,binding};
   if(!candidate.timestamp)return {status:'blocked',reason:candidate.reason||'Chưa tìm thấy permalink của đúng bài. Sẽ thử lấy link ở lượt quét sau.'};
@@ -192,10 +199,31 @@ export function markOpenedDialog(input){
   const read=n=>{if(n.nodeType===3)return n.textContent;if(n.tagName==='BUTTON'||n.getAttribute?.('role')==='button')return '';if(n.tagName==='IMG')return n.getAttribute('alt')||'';if(!n.childNodes)return n.innerText||'';const text=[...n.childNodes].map(read).join('');return /^(DIV|P|BR|LI)$/.test(n.tagName)?' '+text+' ':text;};
   document.querySelectorAll('[data-recruit-opened-post]').forEach(e=>e.removeAttribute('data-recruit-opened-post'));
   const group=new URL(input.groupUrl).pathname.split('/')[2];
-  if(location.origin!=='https://www.facebook.com'||location.pathname.split('/')[2]!==group)return {opened:false,url:location.href};
+  if(location.origin!=='https://www.facebook.com'||location.pathname.split('/')[2]!==group)return input.selectionMode==='first_posted'?false:{opened:false,url:location.href};
   if(input.selectionMode==='first_posted'){
-    const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(dialog=>dialog.getClientRects().length);
-    if(dialogs.length!==1)return {opened:false,url:location.href};
+    const reaction=new RegExp(input.like+'|'+input.unlike,'i');
+    const visible=el=>el.getClientRects().length && !el.closest('[aria-hidden="true"]');
+    const hasReaction=scope=>[...scope.querySelectorAll('button,[role="button"]')].some(button=>
+      visible(button) && reaction.test(norm(button.getAttribute('aria-label')||button.innerText)));
+    const candidates=[...document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog[open]')]
+      .filter(dialog=>visible(dialog)&&hasReaction(dialog));
+    // Some layouts expose only a post heading and the comment editor.
+    if(!candidates.length){
+      const headings=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')].filter(el=>
+        visible(el)&&/^(Bài viết của .+|.+['’]s post)$/i.test(norm(el.innerText)));
+      if(headings.length!==1)return false;
+      for(let scope=headings[0].parentElement;scope&&scope!==document.body;scope=scope.parentElement){
+        if(scope.matches('main,[role="main"],[role="feed"]')||scope.querySelector('[data-recruit-view-group]'))break;
+        const editors=[...scope.querySelectorAll('[role="textbox"],input,textarea')].filter(el=>
+          visible(el)&&/^(Bình luận dưới tên|Viết bình luận|Comment as|Write a comment)/i.test(norm(el.getAttribute('aria-label')||el.getAttribute('placeholder'))));
+        if(visible(scope)&&editors.length===1&&hasReaction(scope)){
+          candidates.push(scope);
+          break;
+        }
+      }
+    }
+    const dialogs=candidates.filter(parent=>!candidates.some(child=>child!==parent&&parent.contains(child)));
+    if(dialogs.length!==1)return false;
     dialogs[0].setAttribute('data-recruit-opened-post','true');
     return {opened:true,url:location.href};
   }

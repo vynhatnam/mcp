@@ -38,6 +38,10 @@ class Consent(BaseModel):
     confirmed: bool = False
 
 
+class StartInput(Consent):
+    immediate: bool = False
+
+
 class ScheduleInput(Consent):
     scheduledAt: str
 
@@ -387,7 +391,8 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
             if any(t["status"] in {"uncertain", "submitting"} for t in post["targets"]):
                 raise ValueError("Kiểm tra kết quả các nhóm chưa rõ trước khi lên lịch.")
             plan = plan_next(svc().store.posts, post, when)
-            post.update(status="scheduled", scheduledAt=plan.when.isoformat(), scheduleRevision=revision(post), dispatchSlot=plan.slot, note=None)
+            post.update(status="scheduled", scheduledAt=plan.when.isoformat(), scheduleRequestedAt=when.isoformat(),
+                        scheduleRevision=revision(post), dispatchSlot=plan.slot, dispatchImmediately=False, note=None)
             svc().store.save()
             return payload(post)
 
@@ -397,7 +402,8 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
             post = svc().store.find(id)
             if post["status"] != "scheduled":
                 raise ValueError("Bài chưa được lên lịch.")
-            post.update(status="approved", scheduledAt=None, scheduleRevision=None, dispatchSlot=None)
+            post.update(status="approved", scheduledAt=None, scheduleRequestedAt=None, scheduleRevision=None,
+                        dispatchSlot=None, dispatchImmediately=False)
             if svc().queue['postId'] == id and not svc().queue['inFlight']:
                 svc().stop('Đã hủy lịch đăng.')
                 svc().queue.update(postId=None, dispatchSlot=None)
@@ -405,12 +411,12 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
             return payload(post)
 
     @app.post("/api/posts/{id}/start")
-    async def start(id: str, data: Consent):
+    async def start(id: str, data: StartInput):
         async with svc().lock:
             if not data.confirmed:
                 raise ValueError("Cần xác nhận cho phép đăng bài vào các nhóm đã duyệt.")
             post = svc().store.find(id)
-            svc().start_post(post)
+            svc().start_post(post, immediate=data.immediate)
             return payload(post)
 
     @app.post("/api/posts/{id}/pause")

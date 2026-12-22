@@ -2,14 +2,13 @@ import './style.css';
 import { api } from './api';
 import { monthCells, dayKey, timeLabel, dateLabel } from './calendar';
 import { configureGroups, renderGroups, openGroupDialog, attachGroupPicker, selectedGroups, groupName } from './groups';
-import { postingMode, policyDescription, selectedGroupCount, attachPostingSettings, formPolicy } from './posting-policy';
-import { renderFacebookStats } from './facebook-stats';
+import { policyDescription, selectedGroupCount, attachPostingSettings, formPolicy } from './posting-policy';
+import { facebookState, facebookStates, renderFacebookStats } from './facebook-stats';
 
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={posts:'▤',calendar:'▦',stats:'▥',arrow:'↗',plus:'＋'};
 const statuses={all:'Tất cả',idea:'Ý tưởng',draft:'Bản nháp',pending_review:'Chờ duyệt',approved:'Đã duyệt',scheduled:'Đã lên lịch',published:'Đã đăng'};
-const targetStatus={pending:'Chưa gửi',failed:'Dừng vì lỗi',submitting:'Đang gửi',uncertain:'Chưa rõ kết quả',submitted:'Đã gửi'};
 let posts=[],queue={},view='posts',filter='all',search='',busy=false,detailId=null,editorId=null,toastTimer;
 const today = dayKey(new Date()); let [year, month] = today.split('-').map(Number); month--;
 let selectedCalendarDay = null;
@@ -88,7 +87,7 @@ function selectCalendarDay(date){
     $('calendarPost').onchange=updatePreview;updatePreview();
     $('calendarDayConsent').onchange=e=>$('calendarDaySubmit').disabled=!e.target.checked;
     $('calendarPostTime').oninput=()=>{$('calendarDayConsent').checked=false;$('calendarDaySubmit').disabled=true;};
-    $('calendarDayForm').onsubmit=event=>{event.preventDefault();if(!$('calendarDayConsent').checked)return;const p=available.find(p=>p.id===$('calendarPost').value);const when=new Date(`${date}T${$('calendarPostTime').value}:00+07:00`);if(!Number.isFinite(when.getTime())||when<=new Date())return toast('Chọn giờ đăng trong tương lai.',true);if(!confirm(`Cho phép đăng bài “${p.input.position}” vào ${dateLabel(when)}, tới ${p.groupUrls.length} nhóm đã duyệt?`))return;void action(async()=>{await api(`/posts/${p.id}/schedule`,{confirmed:true,scheduledAt:when.toISOString()});dialog.close();await refresh();toast(`Đã lên lịch ngày ${date.split('-').reverse().join('/')} lúc ${timeLabel(when)}.`);});};
+    $('calendarDayForm').onsubmit=event=>{event.preventDefault();if(!$('calendarDayConsent').checked)return;const p=available.find(p=>p.id===$('calendarPost').value);const when=new Date(`${date}T${$('calendarPostTime').value}:00+07:00`);if(!Number.isFinite(when.getTime())||when<=new Date())return toast('Chọn giờ đăng trong tương lai.',true);if(!confirm(`Cho phép đăng bài “${p.input.position}” từ ${dateLabel(when)}, tới ${p.groupUrls.length} nhóm đã duyệt?`))return;void action(async()=>{const result=await api(`/posts/${p.id}/schedule`,{confirmed:true,scheduledAt:when.toISOString()});dialog.close();await refresh();toast(`Đã hẹn lịch, dự kiến bắt đầu lúc ${dateLabel(result.post.scheduledAt)}.`);});};
   }else $('calendarCreatePost').onclick=()=>{dialog.close();openEditor();};
   if(!dialog.open)dialog.showModal();
 }
@@ -114,30 +113,43 @@ function openEditor(post=null){
   $('postForm').elements.status.value=['idea','draft','pending_review'].includes(post?.status)?post.status:'draft';
   if(!$('editorDialog').open)$('editorDialog').showModal();
 }
-function openDetail(id){
+function openDetail(id, groupUrl){
+  const dialog=$('detailDialog');
+  const samePost=dialog.open&&id===detailId;
+  const listScroll=samePost?dialog.querySelector('.target-list')?.scrollTop:0;
+  if(!samePost||groupUrl!==undefined)dialog.dataset.groupUrl=groupUrl||'';
   detailId=id;const p=posts.find(p=>p.id===id);if(!p)return;
   const running=active(id), editable=!running&&!attempted(p), ready=['approved','scheduled'].includes(p.status);
-  $('detailDialog').innerHTML=`<div class="modal-head"><div><div class="eyebrow">CHI TIẾT BÀI VIẾT</div><h2>${esc(p.input.position)}</h2></div><button class="icon-btn" data-close="detailDialog" aria-label="Đóng">×</button></div><div class="detail-meta">${badge(p.status)}<span>Tạo ${dateLabel(p.createdAt)}</span><button class="text-btn" data-action="clone">Nhân bản ↗</button></div><div class="post-content">${esc(p.caption||'Chưa có nội dung.')}</div>${p.image?`<img class="detail-image" src="/media/${esc(p.image)}" alt="Ảnh bài viết">`:''}<div class="detail-section"><h3>Nhóm nhận bài <span>${p.groupUrls.length}</span></h3><p>${esc(policyDescription(p))}. “Đã gửi” có thể vẫn chờ quản trị viên nhóm duyệt.</p><div class="target-list">${p.targets.map((t,i)=>`<div class="target ${esc(t.status)}"><div><a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${i+1}. ${esc(new URL(t.url).pathname.split('/')[2])} ↗</a><span>${targetStatus[t.status]}</span></div>${t.error?`<p>${esc(t.error)}</p>`:''}${t.status==='uncertain'?`<p>Kiểm tra cả bài đang chờ duyệt trong nhóm rồi xác nhận:</p><button class="btn small outline" data-resolve="submitted" data-url="${esc(t.url)}">Tôi đã thấy bài / bài chờ duyệt</button><button class="btn small outline" data-resolve="pending" data-url="${esc(t.url)}">Tôi xác nhận chưa gửi</button>`:''}</div>`).join('')||'<div class="notice">Chưa thêm nhóm nhận bài.</div>'}</div></div>${p.note?`<div class="notice error">${esc(p.note)}</div>`:''}${queue.postId===id?`<div class="notice queue-notice">${esc(queue.message)}${queue.nextAt?`<br>Lượt tiếp theo: ${dateLabel(queue.nextAt)}`:''}</div>`:''}
-  <div class="detail-actions">${editable?'<button class="btn outline" data-action="edit">✎ Chỉnh sửa</button>':''}${['idea','draft'].includes(p.status)?'<button class="btn gold" data-action="review">Gửi chờ duyệt ↗</button>':''}${p.status==='pending_review'?'<label class="approval-check"><input id="approveCheck" type="checkbox">Tôi đã kiểm tra nội dung, danh sách và nội quy các nhóm.</label><button class="btn gold" id="approveButton" data-action="approve" disabled>✓ Duyệt bản này</button>':''}${ready?`<button class="btn outline" data-action="login" ${queue.running||queue.inFlight?'disabled':''}>Đăng nhập Facebook ↗</button><button class="btn gold" data-action="start" ${queue.running||queue.inFlight?'disabled':''}>${postingMode(p)==='automatic'?'Cho phép rải tự động ↗':postingMode(p)==='batch'?'Bắt đầu đăng theo đợt ↗':'Đăng danh sách ↗'}</button>`:''}${running?'<button class="btn outline" data-action="pause">Tạm dừng hàng chờ</button>':''}</div>
-  ${ready&&!running?`<section class="schedule-section"><div><h3>Đặt lịch đăng</h3><p>Giờ Việt Nam (GMT+7). Lịch chạy theo chế độ và khoảng nghỉ đã lưu của bài. Máy chủ và Facebook cần hoạt động.</p></div><form id="scheduleForm"><label>Thời điểm bắt đầu sớm nhất<input id="scheduleAt" type="datetime-local" required value="${p.scheduledAt?dayKey(p.scheduledAt)+'T'+timeLabel(p.scheduledAt):''}"></label><button class="btn gold" type="submit">${p.status==='scheduled'?'Đổi lịch':'Cho phép & lên lịch'}</button></form>${p.status==='scheduled'?`<div class="scheduled-label">Đã hẹn: ${dateLabel(p.scheduledAt)} <button class="text-btn" data-action="cancel-schedule">Hủy lịch</button></div>`:''}</section>`:''}`;
+  const requestedAt=p.status==='scheduled'?(p.scheduleRequestedAt||p.scheduledAt):null;
+  const immediatePolicy=policyDescription(p.scheduleMode==='batch'?p:{...p,scheduleMode:'once'});
+  $('detailDialog').innerHTML=`<div class="modal-head"><div><div class="eyebrow">CHI TIẾT BÀI VIẾT</div><h2>${esc(p.input.position)}</h2></div><button class="icon-btn" data-close="detailDialog" aria-label="Đóng">×</button></div><div class="detail-meta">${badge(p.status)}<span>Tạo ${dateLabel(p.createdAt)}</span><button class="text-btn" data-action="clone">Nhân bản ↗</button></div><div class="post-content">${esc(p.caption||'Chưa có nội dung.')}</div>${p.image?`<img class="detail-image" src="/media/${esc(p.image)}" alt="Ảnh bài viết">`:''}<div class="detail-section"><h3>Nhóm nhận bài <span>${p.groupUrls.length}</span></h3><p>Đăng ngay · ${esc(immediatePolicy)}. “Đã gửi” có thể vẫn chờ quản trị viên nhóm duyệt.</p><div class="target-list">${p.targets.map((t,i)=>`<div class="target"><div><a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${i+1}. ${esc(new URL(t.url).pathname.split('/')[2])} ↗</a><span></span></div>${t.error?`<p>${esc(t.error)}</p>`:''}${t.status==='uncertain'?`<p>Kiểm tra cả bài đang chờ duyệt trong nhóm rồi xác nhận:</p><button class="btn small outline" data-resolve="submitted" data-url="${esc(t.url)}">Tôi đã thấy bài / bài chờ duyệt</button><button class="btn small outline" data-resolve="pending" data-url="${esc(t.url)}">Tôi xác nhận chưa gửi</button>`:''}</div>`).join('')||'<div class="notice">Chưa thêm nhóm nhận bài.</div>'}</div></div>${p.note?`<div class="notice error">${esc(p.note)}</div>`:''}${queue.postId===id?`<div class="notice queue-notice">${esc(queue.message)}${queue.nextAt?`<br>Lượt tiếp theo: ${dateLabel(queue.nextAt)}`:''}</div>`:''}
+  <div class="detail-actions">${editable?'<button class="btn outline" data-action="edit">✎ Chỉnh sửa</button>':''}${['idea','draft'].includes(p.status)?'<button class="btn gold" data-action="review">Gửi chờ duyệt ↗</button>':''}${p.status==='pending_review'?'<label class="approval-check"><input id="approveCheck" type="checkbox">Tôi đã kiểm tra nội dung, danh sách và nội quy các nhóm.</label><button class="btn gold" id="approveButton" data-action="approve" disabled>✓ Duyệt bản này</button>':''}${ready?`<button class="btn outline" data-action="login" ${queue.running||queue.inFlight?'disabled':''}>Đăng nhập Facebook ↗</button><button class="btn gold" data-action="start" ${queue.running||queue.inFlight?'disabled':''}>Đăng ngay ↗</button>`:''}${running?'<button class="btn outline" data-action="pause">Tạm dừng hàng chờ</button>':''}</div>
+  ${ready&&!running?`<section class="schedule-section"><div><h3>Hẹn lịch (tùy chọn)</h3><p>Giờ Việt Nam (GMT+7). Hệ thống chọn lượt gửi đầu tiên từ thời điểm này theo cấu hình của bài.</p></div><form id="scheduleForm"><label>Thời điểm bắt đầu sớm nhất<input id="scheduleAt" type="datetime-local" required value="${requestedAt?dayKey(requestedAt)+'T'+timeLabel(requestedAt):''}"></label><button class="btn outline" type="submit">${p.status==='scheduled'?'Đổi lịch':'Hẹn lịch'}</button></form>${p.status==='scheduled'?`<div class="scheduled-label">Dự kiến bắt đầu lúc ${dateLabel(p.scheduledAt)} <button class="text-btn" data-action="cancel-schedule">Hủy lịch</button></div>`:''}</section>`:''}`;
   document.querySelector('#detailDialog .detail-actions').insertAdjacentHTML('beforeend',`<button class="btn danger delete-post" data-action="delete" ${running?'disabled title="Tạm dừng và đợi hàng chờ trước khi xóa"':''}>Xóa bài</button>`);
   document.querySelectorAll('#detailDialog .target-list .target a').forEach((link,index)=>{link.textContent=`${index+1}. ${groupName(p.targets[index].url)} ↗`;});
   document.querySelectorAll('#detailDialog .target-list .target').forEach((row,index)=>{
     const target=p.targets[index];
+    const state=facebookState(target);
+    row.classList.add(state);
+    const badge=row.querySelector('span');
+    badge.textContent=facebookStates[state];
+    badge.className=`badge facebook-badge ${state}`;
+    if(target.url===dialog.dataset.groupUrl)row.setAttribute('aria-current','true');
     if(target.engagementNote)row.insertAdjacentHTML('beforeend',`<p>Thích & bình luận: ${esc(target.engagementNote)}</p>`);
     if(['submitted','uncertain'].includes(target.status)){
       if(target.facebookPostUrl)row.insertAdjacentHTML('beforeend',`<p><a href="${esc(target.facebookPostUrl)}" target="_blank" rel="noopener noreferrer">Mở đúng bài Facebook ↗</a></p>`);
       row.insertAdjacentHTML('beforeend',`<p>${esc(target.approvalCheckNote||'Tự kiểm tra mỗi 10 phút khi trình duyệt đang mở và hàng chờ nghỉ.')}</p><button class="btn small outline" data-check-fb-approval="${esc(target.url)}" ${running?'disabled':''}>Kiểm tra bằng MCP</button>`);
     }
     if(target.status==='submitted'){
-      row.querySelector('span').textContent=({approved:'Đã đăng thành công',pending:target.approvalCheckStatus==='pending'?'Đang chờ nhóm duyệt':'Đã gửi · Chưa xác minh',rejected:'Bị nhóm từ chối',removed:'Đã gỡ'})[target.facebookApproval]||'Đã gửi · Chưa xác minh';
       if(['rejected','removed'].includes(target.facebookApproval))row.insertAdjacentHTML('beforeend','<p>Bài bị từ chối hoặc đã gỡ. Nhóm tiếp tục khóa; ứng dụng không tự gửi lại bài.</p>');
       else if(target.facebookApproval!=='approved')row.insertAdjacentHTML('beforeend',`<p>Nhóm đang khóa nhận bài mới cho đến khi bài này được duyệt trên Facebook.</p><button class="btn small outline" data-confirm-fb-approval="${esc(target.url)}">Tôi xác nhận bài đã được nhóm duyệt</button>`);
     }
   });
   if($('approveCheck'))$('approveCheck').onchange=e=>$('approveButton').disabled=!e.target.checked;
-  if($('scheduleForm'))$('scheduleForm').onsubmit=e=>{e.preventDefault();const raw=$('scheduleAt').value;const date=new Date(raw+':00+07:00');if(!Number.isFinite(date.getTime()))return toast('Chọn ngày và giờ hợp lệ.',true);if(!confirm(`Cho phép tự đăng bản đã duyệt vào ${dateLabel(date)} tới ${p.groupUrls.length} nhóm?`))return;void action(async()=>{await api(`/posts/${id}/schedule`,{confirmed:true,scheduledAt:date.toISOString()});await refresh();openDetail(id);toast('Đã lưu lịch đăng.');});};
-  if(!$('detailDialog').open)$('detailDialog').showModal();
+  if($('scheduleForm'))$('scheduleForm').onsubmit=e=>{e.preventDefault();const raw=$('scheduleAt').value;const date=new Date(raw+':00+07:00');if(!Number.isFinite(date.getTime())||date<=new Date())return toast('Chọn ngày và giờ trong tương lai.',true);if(!confirm(`Cho phép tự đăng bản đã duyệt từ ${dateLabel(date)} tới ${p.groupUrls.length} nhóm?`))return;void action(async()=>{const result=await api(`/posts/${id}/schedule`,{confirmed:true,scheduledAt:date.toISOString()});await refresh();openDetail(id);toast(`Đã hẹn lịch, dự kiến bắt đầu lúc ${dateLabel(result.post.scheduledAt)}.`);});};
+  if(!dialog.open)dialog.showModal();
+  if(groupUrl)dialog.querySelector('.target[aria-current="true"]')?.scrollIntoView({block:'center'});
+  else dialog.querySelector('.target-list').scrollTop=listScroll||0;
 }
 async function action(task){if(busy)return;busy=true;document.body.setAttribute('aria-busy','true');try{await task();}catch(e){toast(e.message,true);}finally{busy=false;document.body.removeAttribute('aria-busy');}}
 async function detailAction(name){
@@ -150,15 +162,25 @@ async function detailAction(name){
     await action(async()=>{await api(`/posts/${p.id}/delete`,{confirmed:true});$('detailDialog').close();detailId=null;await refresh();toast('Đã xóa bài khỏi ứng dụng.');});
     return;
   }
-  if(name==='start'&&!confirm(`Cho phép đăng nguyên văn bản đã duyệt lần lượt vào các nhóm còn lại? ${policyDescription(p)}. Bạn cần đăng nhập Facebook trước.`))return;
-  await action(async()=>{const result=await api(`/posts/${p.id}/${name}`,name==='approve'||name==='start'?{confirmed:true}:{});await refresh();openDetail(name==='clone'?result.post.id:p.id);toast({review:'Đã chuyển sang chờ duyệt.',approve:'Đã duyệt bản này, chưa đăng.',start:'Đã cho phép đăng theo chế độ của bài.',pause:'Đã yêu cầu tạm dừng.',clone:'Đã tạo bản nháp mới.','cancel-schedule':'Đã hủy lịch đăng.'}[name]||'Đã cập nhật.');});
+  if(name==='start'&&!confirm(`Cho phép đưa bản đã duyệt vào hàng chờ đăng tới các nhóm còn lại?${p.status==='scheduled'?' Thao tác này thay thế lịch hiện tại.':''} Các lượt gửi vẫn theo khoảng nghỉ và hạn mức đã lưu.`))return;
+  await action(async()=>{
+    const data=name==='start'?{confirmed:true,immediate:true}:name==='approve'?{confirmed:true}:{};
+    const result=await api(`/posts/${p.id}/${name}`,data);
+    await refresh();
+    openDetail(name==='clone'?result.post.id:p.id);
+    if(name==='start'){
+      toast(`Đã đưa vào hàng chờ. Lượt gửi dự kiến lúc ${dateLabel(result.queue.nextAt)}.`);
+      return;
+    }
+    toast({review:'Đã chuyển sang chờ duyệt.',approve:'Đã duyệt bản này, chưa đăng.',pause:'Đã yêu cầu tạm dừng.',clone:'Đã tạo bản nháp mới.','cancel-schedule':'Đã hủy lịch đăng.'}[name]||'Đã cập nhật.');
+  });
 }
 async function login(){await action(async()=>toast((await api('/facebook/connect',{})).message));}
 document.addEventListener('click',event=>{
   const b=event.target.closest('button');if(!b||b.disabled||busy)return;
   if(b.dataset.nav){view=b.dataset.nav;location.hash=view;render();}
   if(b.dataset.filter){filter=b.dataset.filter;renderPosts();}
-  if(b.dataset.detail)openDetail(b.dataset.detail);
+  if(b.dataset.detail)openDetail(b.dataset.detail,b.dataset.groupUrl||'');
   if(b.hasAttribute('data-new')||b.id==='newPost'){if(view==='groups'&&b.id==='newPost')openGroupDialog();else openEditor();}
   if(b.dataset.close)$(b.dataset.close).close();
   if(b.dataset.action)void detailAction(b.dataset.action);
@@ -176,7 +198,19 @@ async function refresh(){
   if(view==='posts'&&$('search')){renderBanner();renderPostList();$('navCount').textContent=posts.length;const c=counts();document.querySelectorAll('.filter-row [data-filter]').forEach(b=>b.querySelector('span').textContent=c[b.dataset.filter]);document.querySelectorAll('.summary-strip>div strong').forEach((el,i)=>el.textContent=[posts.length,c.pending_review,c.scheduled,c.published][i]);}
   else render();
   if($('detailDialog').open&&!posts.some(p=>p.id===detailId)){$('detailDialog').close();detailId=null;}
-  if($('detailDialog').open&&!$('editorDialog').open){const scroll=$('detailDialog').scrollTop;const check=$('approveCheck')?.checked;const time=$('scheduleAt')?.value;const focused=document.activeElement?.id;openDetail(detailId);if(check&&$('approveCheck')){$('approveCheck').checked=true;$('approveButton').disabled=false;}if(time&&$('scheduleAt'))$('scheduleAt').value=time;$('detailDialog').scrollTop=scroll;if(focused&&$(focused))$(focused).focus({preventScroll:true});}
+  if($('detailDialog').open&&!$('editorDialog').open){
+    if(!busy&&$('scheduleForm')?.contains(document.activeElement))return;
+    const scroll=$('detailDialog').scrollTop;
+    const check=$('approveCheck')?.checked;
+    const input=$('scheduleAt');
+    const draft=input&&input.value!==input.defaultValue?input.value:undefined;
+    const focused=document.activeElement?.id;
+    openDetail(detailId);
+    if(check&&$('approveCheck')){$('approveCheck').checked=true;$('approveButton').disabled=false;}
+    if(draft!==undefined&&$('scheduleAt'))$('scheduleAt').value=draft;
+    $('detailDialog').scrollTop=scroll;
+    if(focused&&$(focused))$(focused).focus({preventScroll:true});
+  }
 }
 view=['posts','calendar','stats','groups'].includes(location.hash.slice(1))?location.hash.slice(1):'posts';
 configureGroups(savedGroups,{run:action,notify:toast,refresh});

@@ -71,6 +71,34 @@ class PolicyTests(unittest.TestCase):
 
 
 class TimetableTests(unittest.IsolatedAsyncioTestCase):
+    async def test_immediate_start_keeps_interval_and_daily_limit(self):
+        class Browser:
+            async def call(self, action, **kwargs):
+                return None
+
+        now = instant('2027-01-01T10:00:00+07:00')
+        with tempfile.TemporaryDirectory() as folder, patch('backend.service.datetime') as clock:
+            clock.now.return_value = now
+            store = Store(folder)
+            try:
+                p = post(5)
+                p['dailyLimit'] = 2
+                p['approvedRevision'] = revision(p)
+                store.posts.append(p)
+                service = Service(store, Browser())
+                service.start_post(p, immediate=True)
+                await service.tick()
+                self.assertEqual(p['targets'][0]['status'], 'submitted')
+                self.assertEqual(instant(service.queue['nextAt']), now + timedelta(minutes=3))
+                clock.now.return_value = instant(service.queue['nextAt'])
+                await service.tick()
+                self.assertEqual(instant(p['scheduledAt']), instant('2027-01-02T00:00:00+07:00'))
+                clock.now.return_value = instant(p['scheduledAt'])
+                await service.tick()
+                self.assertEqual(p['targets'][2]['status'], 'submitted')
+            finally:
+                store.close()
+
     async def test_batch_queue_uses_configured_interval_pause_and_preserves_settings_on_restart(self):
         class Browser:
             async def call(self,*args,**kwargs):return None

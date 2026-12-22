@@ -85,7 +85,9 @@ class ApprovalCheckInput(BaseModel):
 def create_app(data_dir=None, browser=None, run_scheduler=True):
     @asynccontextmanager
     async def lifespan(app):
-        store = Store(data_dir or os.getenv("RECRUIT_DATA_DIR", str(ROOT / "data")))
+        folder = data_dir or os.getenv("RECRUIT_DATA_DIR", str(ROOT / "data"))
+        snapshot = ROOT / "backend" / "saved-groups.json" if Path(folder).resolve() == ROOT / "data" else None
+        store = Store(folder, group_snapshot=snapshot)
         service = Service(store, browser or BrowserClient())
         app.state.service = service
         if run_scheduler:

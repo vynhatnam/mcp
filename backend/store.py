@@ -9,7 +9,7 @@ from .group_import import categories
 
 
 class Store:
-    def __init__(self, folder):
+    def __init__(self, folder, *, group_snapshot=None):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.instance_lock = (self.folder / 'backend.lock').open('a+b')
@@ -58,6 +58,16 @@ class Store:
             self.save()
             with self.db:
                 self.db.execute("INSERT INTO metadata VALUES ('five_minute_default','1')")
+        imports = sorted((self.folder / 'group-imports').glob('*.json'))
+        if group_snapshot and not self.groups and not imports:
+            self.groups = json.loads(group_snapshot.read_text(encoding='utf-8'))
+            # Load order is descending rowid, so insert the last group first.
+            with self.db:
+                self.db.executemany(
+                    "INSERT INTO saved_groups (id, url, payload) VALUES (?, ?, ?)",
+                    ((g['id'], g['url'], json.dumps(g, ensure_ascii=False)) for g in reversed(self.groups)),
+                )
+
         # Existing destinations become reusable without changing any post approval.
         for post in self.posts:
             self.remember_groups(post.get('groupUrls', []))
@@ -65,7 +75,7 @@ class Store:
 
         # Local, user-requested imports can be staged while the backend is running.
         # Apply each version once on the next user-initiated startup.
-        for source in sorted((self.folder / 'group-imports').glob('*.json')):
+        for source in imports:
             content = source.read_bytes()
             key = 'group_import:' + hashlib.sha256(content).hexdigest()
             if self.db.execute('SELECT 1 FROM metadata WHERE key=?', (key,)).fetchone():

@@ -277,20 +277,43 @@ def create_app(data_dir=None, browser=None, run_scheduler=True):
 
     @app.post('/api/groups/{id}/lookup')
     async def lookup_group(id: str):
+        return await read_group_name(id, apply_name=True)
+
+    @app.post('/api/groups/{id}/check-name')
+    async def check_group_name(id: str):
+        return await read_group_name(id, apply_name=False)
+
+    async def read_group_name(id, *, apply_name):
         async with svc().lock:
             group = svc().store.find_group(id)
+            if not group['active']:
+                raise ValueError('Nhóm này đã được bỏ lưu.')
             if svc().queue['running'] or svc().queue['inFlight'] or svc().browser_busy:
                 raise ValueError('Tạm dừng hàng chờ và đợi thao tác hiện tại xong trước khi lấy tên nhóm.')
             svc().browser_busy = True
             url = group['url']
+            original_name = group['name']
         try:
             result = await svc().browser.call('lookupGroup', url=url)
-            name = str((result.get('data') or {}).get('name') or '').strip()
-            if not name or len(name) > 200:
-                raise ValueError('Chưa lấy được tên nhóm. Hãy tự đăng nhập Facebook hoặc nhập tên nhóm thủ công.')
+            data = (result or {}).get('data') or {}
+            name = str(data.get('name') or '').strip()
+            check = {'checkedAt': now_iso()}
+            if not data.get('problem') and 0 < len(name) <= 200:
+                check['name'] = name
+            else:
+                problem = data.get('problem')
+                check['problem'] = problem if problem in ('login', 'redirect') else 'unavailable'
+                check['reason'] = {
+                    'login': 'Hãy đăng nhập hoặc xác minh tài khoản Facebook rồi kiểm tra lại.',
+                    'redirect': 'Facebook chuyển sang địa chỉ khác. Hãy kiểm tra link nhóm.',
+                    'unavailable': 'Chưa đọc được tên nhóm duy nhất. Hãy kiểm tra quyền truy cập nhóm.',
+                }[check['problem']]
             async with svc().lock:
-                group.update(name=name, nameSource='facebook', updatedAt=now_iso())
-                svc().store.save()
+                if not group['active'] or group['url'] != url or (apply_name and group['name'] != original_name):
+                    raise ValueError('Nhóm đã thay đổi trong lúc kiểm tra. Hãy tải lại danh sách.')
+                if apply_name and 'problem' in check:
+                    raise ValueError(check['reason'])
+                svc().store.save_name_check(group, check, apply_name=apply_name)
                 return {'group': copy.deepcopy(group)}
         finally:
             svc().browser_busy = False

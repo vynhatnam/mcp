@@ -32,3 +32,15 @@
 .target.awaiting{background:#fffbed}
 .target.rejected{background:#fff5f3}
 .target.removed{background:#f5f6fa}
+.saved-group-row .saved-group-actions{flex-shrink:1;justify-content:flex-end}
+.saved-group-title .group-check-result{font-size:11px;line-height:1.65;margin-top:8px;color:#5f6c55;overflow-wrap:anywhere}
+.group-check-result.match b{color:#38743f}
+.group-check-result.different b{color:#a05717}
+.group-check-result.unknown b{color:#a64f44}
+.group-check-result .text-btn{color:#476432;padding:3px 0;font-size:11px}
+.name-check-dialog{width:min(440px,94vw)}
+.name-check-dialog h2{font-size:18px;margin:0 0 20px}
+.name-check-dialog p{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.name-check-dialog progress{width:100%;accent-color:#638349}
+.category-selection-toolbar #assignGroupCategory{margin-left:0}
+@media(max-width:900px){.saved-group-row .saved-group-actions{justify-content:flex-start}}

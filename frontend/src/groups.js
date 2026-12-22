@@ -1,9 +1,99 @@
 import { api } from './api';
+import { dateLabel } from './calendar.js';
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let library=[],callbacks={};
 let selectedCategory='';
+let selectedNameState='';
 const markedGroups=new Set();
+const nameLabels = {
+  unchecked: 'Chưa kiểm tra',
+  match: 'Tên khớp',
+  different: 'Tên khác',
+  unknown: 'Chưa xác minh',
+};
+function nameState(group) {
+  if (!group.nameCheck) return 'unchecked';
+  if (!group.nameCheck.name) return 'unknown';
+  const normalize = name => name.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('vi');
+  return normalize(group.name) === normalize(group.nameCheck.name) ? 'match' : 'different';
+}
+
+function nameResult(group) {
+  const check = group.nameCheck;
+  if (!check) return '';
+  const state = nameState(group);
+  const detail = check.name ? `Tên Facebook · ${esc(check.name)}` : esc(check.reason);
+  return `<div class="group-check-result ${state}">
+    <b>${nameLabels[state]}</b> · ${dateLabel(check.checkedAt)}
+    <div>${detail}</div>
+    ${state==='different'?`<button class="text-btn" data-apply-name="${esc(group.id)}">Dùng tên Facebook</button>`:''}
+  </div>`;
+}
+
+function checkNames(groups, bulk = false) {
+  if (!groups.length) return;
+  void callbacks.run(async () => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'name-check-dialog';
+    dialog.innerHTML = `<h2>Kiểm tra tên nhóm</h2>
+      <p class="check-current"></p><progress max="${groups.length}" value="0"></progress>
+      <p role="status"></p><div class="modal-footer">
+        <button class="btn outline" type="button">Dừng sau nhóm này</button>
+      </div>`;
+    document.body.append(dialog);
+    const progress = dialog.querySelector('progress');
+    const current = dialog.querySelector('.check-current');
+    const status = dialog.querySelector('[role="status"]');
+    const stop = dialog.querySelector('button');
+    stop.hidden = groups.length === 1;
+    let stopping = false;
+    stop.onclick = () => {
+      stopping = true;
+      stop.disabled = true;
+      stop.textContent = 'Đang dừng…';
+    };
+    dialog.oncancel = event => {
+      event.preventDefault();
+      stop.click();
+    };
+    const counts = {match: 0, different: 0, unknown: 0};
+    const summary = () => `${progress.value}/${groups.length} nhóm · ${counts.match} khớp · ${counts.different} khác · ${counts.unknown} chưa xác minh`;
+    dialog.showModal();
+    let message;
+    try {
+      for (const group of groups) {
+        current.textContent = group.name;
+        status.textContent = summary();
+        const result = await api(`/groups/${group.id}/check-name`, {});
+        const checked = result.group;
+        counts[nameState(checked)]++;
+        progress.value++;
+        if (checked.nameCheck.problem === 'login') {
+          message = checked.nameCheck.reason;
+          break;
+        }
+        if (bulk) markedGroups.delete(group.id);
+        if (stopping) break;
+      }
+    } finally {
+      dialog.close();
+      dialog.remove();
+      await callbacks.refresh();
+    }
+    callbacks.notify(message || summary(), Boolean(message));
+  });
+}
+
+function applyCheckedName(group) {
+  const name = group.nameCheck.name;
+  if (!confirm(`Đổi tên đã lưu từ “${group.name}” thành “${name}”?`)) return;
+  void callbacks.run(async () => {
+    await api(`/groups/${group.id}`, {name}, 'PUT');
+    await callbacks.refresh();
+    callbacks.notify('Đã cập nhật tên nhóm.');
+  });
+}
 const tags=group=>group.categories||[];
 const categoryMatch=(group,value)=>!value||(value==='__none__'?!tags(group).length:tags(group).includes(value));
 function categoryOptions(groups){
@@ -20,15 +110,28 @@ export function renderGroups(){
   $('content').innerHTML=`<section class="content-card"><div class="card-title"><div><h2>Nhóm Facebook đã lưu <span class="mini-tag">${active.length} nhóm</span></h2><p>Lưu link một lần, đặt tên và tích chọn lại khi tạo bài.</p></div><div class="group-toolbar"><button class="btn outline" id="importGroups">＋ Nhập nhiều link</button><button class="btn gold" id="addSavedGroup">＋ Lưu nhóm mới</button></div></div><div class="group-library-search"><label class="search-box">⌕ <input id="groupSearch" placeholder="Tìm tên nhóm hoặc link…" aria-label="Tìm nhóm đã lưu"></label></div><div id="groupRows"></div></section><div class="notice">Tên nhóm có thể nhập thủ công hoặc bấm “Lấy tên từ Facebook” sau khi đăng nhập. Nhóm chỉ được chọn cho bài khi bạn tích ô tương ứng; lưu nhóm không tự đăng bài.</div>`;
   const rows=()=>{
     const query=$('groupSearch').value.toLocaleLowerCase('vi');
-    const filtered=active.filter(g=>categoryMatch(g,selectedCategory)&&`${g.name} ${g.url} ${tags(g).join(' ')}`.toLocaleLowerCase('vi').includes(query));
+    const filtered=active.filter(g=>categoryMatch(g,selectedCategory)
+      && (!selectedNameState || nameState(g)===selectedNameState)
+      && `${g.name} ${g.nameCheck?.name||''} ${g.url} ${tags(g).join(' ')}`.toLocaleLowerCase('vi').includes(query));
     $('groupRows').innerHTML=filtered.length?filtered.map(g=>`<article class="saved-group-row"><div class="saved-group-title"><span class="saved-group-icon">◉</span><div><strong>${esc(g.name)}</strong><a href="${esc(g.url)}" target="_blank" rel="noopener noreferrer">${esc(g.url)} ↗</a>${g.nameSource==='link'?'<small>Chưa có tên Facebook · Bạn có thể đặt tên hoặc lấy tên bên dưới.</small>':''}</div></div><div class="saved-group-actions"><button class="btn outline small" data-group-edit="${esc(g.id)}">✎ Đổi tên</button><button class="btn outline small" data-group-lookup="${esc(g.id)}">Lấy tên từ Facebook</button><button class="text-btn" data-group-archive="${esc(g.id)}">Bỏ lưu</button></div></article>`).join(''):'<div class="empty"><div class="empty-art">◉</div><h3>Chưa có nhóm phù hợp</h3><p>Thêm link và tên nhóm để dùng cho các bài tiếp theo.</p></div>';
     $('groupRows').querySelectorAll('.saved-group-row').forEach((row,index)=>{
       const group=filtered[index];
       row.querySelector('.saved-group-title').insertAdjacentHTML('afterbegin',`<input type="checkbox" class="library-group-checkbox" data-mark-group="${esc(group.id)}" aria-label="Chọn ${esc(group.name)}" ${markedGroups.has(group.id)?'checked':''}>`);
       row.querySelector('.saved-group-icon').textContent=String(index+1);
+      const title=row.querySelector('.saved-group-title>div');
+      const actions=row.querySelector('.saved-group-actions');
+      actions.insertAdjacentHTML('afterbegin','<button class="btn outline small" data-check-name>Kiểm tra tên</button>');
+      actions.querySelector('[data-check-name]').onclick=()=>checkNames([group]);
+      title.insertAdjacentHTML('beforeend',nameResult(group));
+      const apply=title.querySelector('[data-apply-name]');
+      if(apply)apply.onclick=()=>applyCheckedName(group);
       row.querySelector('.saved-group-title>div').insertAdjacentHTML('beforeend',`<small class="group-categories">${tags(group).map(tag=>`<span class="mini-tag">${esc(tag)}</span>`).join(' ')||'Chưa phân loại'}</small>`);
     });
-    const updateMarked=()=>{$('markedGroupCount').textContent=`Đã chọn ${markedGroups.size} nhóm`;$('assignGroupCategory').disabled=!markedGroups.size;};
+    const updateMarked=()=>{
+      $('markedGroupCount').textContent=`Đã chọn ${markedGroups.size} nhóm`;
+      $('assignGroupCategory').disabled=!markedGroups.size;
+      $('checkMarkedNames').disabled=!markedGroups.size;
+    };
     $('groupRows').querySelectorAll('[data-mark-group]').forEach(box=>box.onchange=()=>{if(box.checked)markedGroups.add(box.dataset.markGroup);else markedGroups.delete(box.dataset.markGroup);updateMarked();});
     $('markVisibleGroups').onclick=()=>{filtered.forEach(g=>markedGroups.add(g.id));rows();};
     $('clearMarkedGroups').onclick=()=>{markedGroups.clear();rows();};
@@ -41,6 +144,15 @@ export function renderGroups(){
   $('groupRows').insertAdjacentHTML('beforebegin','<div class="category-selection-toolbar"><span id="markedGroupCount">Đã chọn 0 nhóm</span><button class="text-btn" id="markVisibleGroups">Chọn tất cả đang hiển thị</button><button class="text-btn" id="clearMarkedGroups">Bỏ chọn hết</button><button class="btn gold small" id="assignGroupCategory" disabled>Thêm vào danh mục</button></div>');
   $('groupCategory').value=selectedCategory;if($('groupCategory').value!==selectedCategory)selectedCategory='';
   $('groupCategory').onchange=e=>{selectedCategory=e.target.value;rows();};
+  $('content').querySelector('.group-library-search').insertAdjacentHTML('beforeend',`
+    <label>Đối chiếu tên<select id="groupNameState">
+      <option value="">Tất cả kết quả</option>
+      ${Object.entries(nameLabels).map(([key,label])=>`<option value="${key}">${label} (${active.filter(g=>nameState(g)===key).length})</option>`).join('')}
+    </select></label>`);
+  $('groupNameState').value=selectedNameState;
+  $('groupNameState').onchange=e=>{selectedNameState=e.target.value;rows();};
+  $('assignGroupCategory').insertAdjacentHTML('beforebegin','<button class="btn outline small" id="checkMarkedNames" disabled>Kiểm tra tên nhóm đã chọn</button>');
+  $('checkMarkedNames').onclick=()=>checkNames(active.filter(group=>markedGroups.has(group.id)),true);
   $('content').querySelector('.group-toolbar').insertAdjacentHTML('afterbegin','<button class="btn outline" id="importExcel">Nhập Excel</button>');
   $('importExcel').onclick=openExcelImport;
   $('groupSearch').value=previousQuery;$('groupSearch').oninput=rows;rows();if(hadFocus)$('groupSearch').focus({preventScroll:true});$('addSavedGroup').onclick=()=>openGroupDialog();$('importGroups').onclick=()=>openGroupDialog(null,true);

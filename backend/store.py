@@ -163,6 +163,16 @@ class Store:
                 return group
         raise KeyError('Không tìm thấy nhóm đã lưu.')
 
+    def save_name_check(self, group, check, *, apply_name):
+        # A batch checks one URL at a time. Only write the group just read.
+        changes = {'nameCheck': check}
+        if apply_name:
+            changes.update(name=check['name'], nameSource='facebook', updatedAt=check['checkedAt'])
+        payload = json.dumps({**group, **changes}, ensure_ascii=False)
+        with self.db:
+            self.db.execute('UPDATE saved_groups SET payload=? WHERE id=?', (payload, group['id']))
+        group.update(changes)
+
     def find(self, id):
         for post in self.posts:
             if post["id"] == id and not post.get('deletedAt'):

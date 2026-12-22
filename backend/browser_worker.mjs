@@ -1,6 +1,6 @@
 import readline from 'node:readline';
 import { createMcpClient } from './mcp-bridge.mjs';
-import { prepareCode, publishCode } from './facebook.mjs';
+import { groupNameCode, prepareCode, publishCode } from './facebook.mjs';
 import { resultData } from './moderation.mjs';
 import { checkApproval } from './check-approval.mjs';
 import { engagePost } from './engagement.mjs';
@@ -30,18 +30,7 @@ for await (const line of input) {
     else if (request.action === 'connect') await browserTool('browser_navigate', { url: 'https://www.facebook.com/' });
     else if (request.action === 'lookupGroup') {
       await browserTool('browser_navigate', { url: request.url });
-      const result = await browserTool('browser_run_code', { code: `async(page) => {
-        if (new URL(page.url()).pathname.replace(/\\/$/, '') !== new URL(${JSON.stringify(request.url)}).pathname.replace(/\\/$/, '')) throw new Error('Hãy đăng nhập Facebook rồi thử lấy tên lại.');
-        for (const heading of await page.getByRole('heading', { level: 1 }).all()) {
-          if (await heading.isVisible()) { const name = (await heading.innerText()).trim(); if (name && name !== 'Facebook') return { name }; }
-        }
-        throw new Error('Chưa đọc được tên nhóm. Hãy nhập tên thủ công.');
-      }` });
-      for (const part of result.content || []) if (part.type === 'text') {
-        const match = part.text.match(/### Result\s+([\s\S]*?)(?:\n###|$)/);
-        if (match) { try { data = JSON.parse(match[1]); } catch {} }
-      }
-      if (!data?.name) throw new Error('Chưa đọc được tên nhóm. Hãy nhập tên thủ công.');
+      data = resultData(await browserTool('browser_run_code', { code: groupNameCode(request.url) }));
     }
     else if (request.action === 'prepare') {
       await browserTool('browser_navigate', { url: request.url });

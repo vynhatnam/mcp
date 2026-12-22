@@ -2,6 +2,7 @@
 import { chromium } from 'playwright';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { groupNameCode } from '../backend/facebook.mjs';
 
 const browser=await chromium.launch({channel:'msedge',headless:true});
 try{
@@ -11,6 +12,20 @@ try{
     const path=new URL(route.request().url()).pathname;
     if(path.startsWith('/api/')){
       writes.push({path,body:route.request().postData()});
+      if(path.endsWith('/check-name')){
+        const group=await page.evaluate(id=>{
+          const group=window.items.find(g=>g.id===id);
+          const result=id==='1'?{name:'q9   LOCKED'}:id==='2'?{name:'Cơ khí Q9'}:{problem:'redirect',reason:'Link khác'};
+          group.nameCheck={...result,checkedAt:new Date().toISOString()};
+          return group;
+        },path.split('/')[3]);
+        return route.fulfill({json:{group}});
+      }
+      if(path==='/api/groups/2'&&route.request().method()==='PUT'){
+        const data=route.request().postDataJSON();
+        await page.evaluate(name=>window.items[1].name=name,data.name);
+        return route.fulfill({json:{}});
+      }
       if(path==='/api/groups/categories/assign'){
         const payload=JSON.parse(route.request().postData());
         await page.evaluate(payload=>window.items.filter(g=>payload.groupIds.includes(g.id)).forEach(g=>g.categories=[...new Set([...(g.categories||[]),payload.name])]),payload);
@@ -19,7 +34,7 @@ try{
       const data=path.endsWith('/preview')?{total:3,duplicates:1,skipped:1,categories:{'Quận 9':2,'Cơ khí':1},entries:[{name:'Test'}]}:path.endsWith('/import')?{total:3,created:3,updated:0}:{};
       return route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
     }
-    if(['/groups.js','/api.js','/posting-policy.js'].includes(path))return route.fulfill({contentType:'text/javascript',body:(await readFile('frontend/src'+path,'utf8')).replace("'./api'","'./api.js'")});
+    if(['/groups.js','/api.js','/calendar.js','/posting-policy.js'].includes(path))return route.fulfill({contentType:'text/javascript',body:(await readFile('frontend/src'+path,'utf8')).replace("'./api'","'./api.js'")});
     return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><main id="content"></main><dialog id="editorDialog"><form id="postForm"><label>Groups<textarea name="groupUrls"></textarea><small>Links</small></label><div class="form-row"><div class="posting-policy-label"><small>Policy</small></div></div></form></dialog>'});
   });
   await page.goto('http://127.0.0.1:5199/');
@@ -92,6 +107,45 @@ try{
   await page.locator('#confirmExcelGroups').click();
   await page.waitForFunction(()=>!document.getElementById('excelGroupDialog').open);
   assert.equal(writes.filter(w=>w.path.endsWith('/import')).length,1);
+  await page.locator('#groupCategory').selectOption('Quận 9');
+  await page.locator('#markVisibleGroups').click();
+  await page.locator('#checkMarkedNames').click();
+  await page.locator('.group-check-result.different').waitFor();
+  assert.equal(await page.locator('.group-check-result.match').count(),1);
+  assert.deepEqual(writes.filter(w=>w.path.endsWith('/check-name')).map(w=>w.path),
+    ['/api/groups/1/check-name','/api/groups/2/check-name']);
+  await page.locator('#groupNameState').selectOption('different');
+  assert.equal(await page.locator('#groupRows strong').innerText(),'Q9 mechanical');
+  assert.match(await page.locator('.group-check-result').innerText(),/Cơ khí Q9/);
+  page.once('dialog',d=>d.accept());
+  await page.locator('[data-apply-name="2"]').click();
+  await page.locator('[data-apply-name="2"]').waitFor({state:'detached'});
+  await page.locator('#groupNameState').selectOption('match');
+  assert.deepEqual(await page.locator('#groupRows strong').allTextContents(),['Q9 locked','Cơ khí Q9']);
+  await page.locator('#groupNameState').selectOption('unchecked');
+  await page.locator('#groupCategory').selectOption('');
+  await page.locator('[data-check-name]').first().click();
+  await page.waitForFunction(()=>window.items[2].nameCheck?.problem==='redirect');
+  await page.locator('.name-check-dialog').waitFor({state:'detached'});
+  await page.locator('#groupNameState').selectOption('unknown');
+  assert.match(await page.locator('.group-check-result').innerText(),/Link khác/);
   assert.equal(writes.some(w=>w.path.includes('/posts')),false);
-  console.log('PASS: category filters persist; locked groups excluded; picker selects visible category only; Excel preview before save; no posting.');
+  const expected='https://www.facebook.com/groups/123/';
+  const readName=(0,eval)('('+groupNameCode(expected)+')');
+  let heading;
+  await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<meta charset="utf-8">'+heading}));
+  for(const [path,html,result] of [
+    ['/groups/123/?ref=search','<h1 hidden>Other</h1><h1><a href="/groups/123">Thủ Đức</a></h1>',{name:'Thủ Đức'}],
+    ['/groups/123/','<h1>Quận 9</h1><h1>Thủ Đức</h1>',{problem:'unavailable'}],
+    ['/groups/123/','<h1><a href="/groups/456/">Nhóm khác</a></h1>',{problem:'unavailable'}],
+    ['/groups/123/','<h1>Đăng nhập Facebook</h1>',{problem:'login'}],
+    ['/groups/123/','<h1>Nội dung này hiện không hiển thị</h1>',{problem:'unavailable'}],
+    ['/groups/456/','<h1>Nhóm khác</h1>',{problem:'redirect'}],
+    ['/login/?next=/groups/123/','<h1>Log in</h1>',{problem:'login'}],
+  ]){
+    heading=html;
+    await page.goto(new URL(path,expected).href);
+    assert.deepEqual(await readName(page),result);
+  }
+  console.log('PASS: category filters, selection, Excel preview, group name checks and explicit rename.');
 }finally{await browser.close();}

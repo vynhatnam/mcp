@@ -1,7 +1,9 @@
 import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from fastapi.testclient import TestClient
@@ -289,6 +291,42 @@ class AppTests(unittest.TestCase):
         self.create(groupUrls='https://facebook.com/groups/new/')
         self.assertTrue(any(g['url']=='https://www.facebook.com/groups/new/' for g in self.client.get('/api/state').json()['groups']))
 
+    def test_group_name_check_persists_separately_and_preserves_local_name(self):
+        class NameBrowser(FakeBrowser):
+            async def call(self, action, **kwargs):
+                self.calls.append((action, kwargs))
+                return {'data': self.response}
+
+        browser = NameBrowser()
+        self.app.state.service.browser = browser
+        group = self.client.post('/api/groups', json={
+            'url': 'https://facebook.com/groups/123/', 'name': 'Tên riêng', 'categories': ['Quận 9']
+        }).json()['group']
+        base = f"/api/groups/{group['id']}"
+        browser.response = {'name': 'Hội kỹ sư cơ khí'}
+        checked = self.client.post(base + '/check-name', json={}).json()['group']
+        self.assertEqual(browser.calls, [('lookupGroup', {'url': group['url']})])
+        self.assertEqual(checked['nameCheck']['name'], browser.response['name'])
+        self.assertTrue(checked['nameCheck']['checkedAt'])
+        self.assertEqual(checked['name'], group['name'])
+        self.assertEqual(checked['nameSource'], 'manual')
+        with closing(sqlite3.connect(Path(self.tmp.name) / 'recruit.sqlite3')) as db:
+            row = db.execute('SELECT payload FROM saved_groups WHERE id=?', (group['id'],)).fetchone()
+        self.assertEqual(json.loads(row[0]), checked)
+        updated = self.client.put(base, json={'name': checked['nameCheck']['name']}).json()['group']
+        self.assertEqual(updated['categories'], group['categories'])
+        self.assertEqual(updated['name'], checked['nameCheck']['name'])
+        for problem in ('redirect', 'login', 'unavailable'):
+            browser.response = {'problem': problem}
+            result = self.client.post(base + '/check-name', json={}).json()['group']
+            self.assertEqual(result['nameCheck']['problem'], problem)
+            self.assertNotIn('name', result['nameCheck'])
+            self.assertEqual(result['name'], updated['name'])
+        self.assertFalse(self.app.state.service.browser_busy)
+        self.client.post(base + '/archive', json={})
+        self.assertEqual(self.client.post(base + '/check-name', json={}).status_code, 400)
+        self.assertEqual(len(browser.calls), 4)
+
     def test_lookup_name_uses_browser_and_requires_idle_queue(self):
         class NameBrowser(FakeBrowser):
             async def call(self, action, **kwargs):
@@ -302,6 +340,7 @@ class AppTests(unittest.TestCase):
         post=self.approve(self.create())
         self.client.post(f"/api/posts/{post['id']}/start",json={'confirmed':True})
         self.assertEqual(self.client.post(f"/api/groups/{group['id']}/lookup",json={}).status_code,400)
+        self.assertEqual(self.client.post(f"/api/groups/{group['id']}/check-name",json={}).status_code,400)
         self.assertEqual(len(self.app.state.service.browser.calls),1)
 
 

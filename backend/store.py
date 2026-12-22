@@ -5,7 +5,7 @@ import hashlib
 from uuid import uuid4
 from pathlib import Path
 from .domain import now_iso, groups
-from .group_import import categories
+from .group_import import categories, folded
 
 
 class Store:
@@ -59,15 +59,6 @@ class Store:
             with self.db:
                 self.db.execute("INSERT INTO metadata VALUES ('five_minute_default','1')")
         imports = sorted((self.folder / 'group-imports').glob('*.json'))
-        if group_snapshot and not self.groups and not imports:
-            self.groups = json.loads(group_snapshot.read_text(encoding='utf-8'))
-            # Load order is descending rowid, so insert the last group first.
-            with self.db:
-                self.db.executemany(
-                    "INSERT INTO saved_groups (id, url, payload) VALUES (?, ?, ?)",
-                    ((g['id'], g['url'], json.dumps(g, ensure_ascii=False)) for g in reversed(self.groups)),
-                )
-
         # Existing destinations become reusable without changing any post approval.
         for post in self.posts:
             self.remember_groups(post.get('groupUrls', []))
@@ -83,6 +74,53 @@ class Store:
             self.import_groups(json.loads(content)['entries'])
             with self.db:
                 self.db.execute('INSERT INTO metadata VALUES (?,?)', (key, source.name))
+
+        if group_snapshot:
+            self.merge_group_snapshot(group_snapshot)
+
+    def merge_group_snapshot(self, source):
+        content = source.read_text(encoding='utf-8')
+        key = 'group_snapshot:' + hashlib.sha256(content.encode('utf-8')).hexdigest()
+        if self.db.execute('SELECT 1 FROM metadata WHERE key=?', (key,)).fetchone():
+            return
+
+        existing = {group['url']: group for group in self.groups}
+        ids = {group['id'] for group in self.groups}
+        added = []
+        changed = []
+        for incoming in json.loads(content):
+            local = existing.get(incoming['url'])
+            if local is None:
+                if incoming['id'] in ids:
+                    incoming['id'] = str(uuid4())
+                ids.add(incoming['id'])
+                existing[incoming['url']] = incoming
+                added.append(incoming)
+                continue
+            if not local['active']:
+                continue
+            labels = list(local.get('categories', []))
+            seen = {folded(label) for label in labels}
+            for label in incoming.get('categories', []):
+                if len(labels) < 30 and folded(label) not in seen:
+                    labels.append(label)
+                    seen.add(folded(label))
+            if labels != local.get('categories', []):
+                local['categories'] = labels
+                changed.append(local)
+
+        # Apply each snapshot once so later local edits survive restarts.
+        with self.db:
+            self.db.executemany(
+                'UPDATE saved_groups SET payload=? WHERE id=?',
+                ((json.dumps(g, ensure_ascii=False), g['id']) for g in changed),
+            )
+            self.db.executemany(
+                'INSERT INTO saved_groups (id, url, payload) VALUES (?, ?, ?)',
+                ((g['id'], g['url'], json.dumps(g, ensure_ascii=False)) for g in reversed(added)),
+            )
+            self.db.execute('INSERT INTO metadata VALUES (?,?)', (key, source.name))
+        self.groups = added + self.groups
 
     def save(self):
         with self.db:

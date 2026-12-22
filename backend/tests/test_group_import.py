@@ -25,6 +25,41 @@ def workbook():
 
 
 class GroupImportTests(unittest.TestCase):
+    def test_snapshot_merges_into_existing_library_only_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'groups.json'
+            urls = [f'https://www.facebook.com/groups/{i}/' for i in range(4)]
+            store = Store(folder)
+            try:
+                store.remember_groups(urls[:3])
+                local = {g['url']: g for g in store.groups}
+                local[urls[0]].update(name='Tên riêng', categories=['Cơ khí'])
+                local[urls[1]]['active'] = False
+                store.save()
+            finally:
+                store.close()
+            source.write_text(json.dumps([
+                dict(id=str(i), url=urls[i], name='Tên chung', active=True, categories=['Cơ khí', 'Quận 9'])
+                for i in (0, 1, 3)
+            ]), encoding='utf-8')
+            store = Store(folder, group_snapshot=source)
+            try:
+                merged = {g['url']: g for g in store.groups}
+                self.assertEqual(set(merged), set(urls))
+                self.assertEqual(merged[urls[0]]['name'], 'Tên riêng')
+                self.assertEqual(merged[urls[0]]['categories'], ['Cơ khí', 'Quận 9'])
+                self.assertFalse(merged[urls[1]]['active'])
+                merged[urls[0]]['categories'] = []
+                store.save()
+            finally:
+                store.close()
+            store = Store(folder, group_snapshot=source)
+            try:
+                self.assertEqual(len(store.groups), 4)
+                self.assertEqual(store.find_group(local[urls[0]]['id'])['categories'], [])
+            finally:
+                store.close()
+
     def test_bulk_assign_creates_named_collection_without_changing_group_names_or_posts(self):
         class Browser:
             def close(self):pass

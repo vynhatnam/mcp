@@ -108,10 +108,13 @@ test('Delayed Vietnamese post dialog with icon buttons likes and comments once',
     const {LIKE_LABEL,UNLIKE_LABEL}=await import('../engagement.mjs');
     const panel=await page.evaluate(markOpenedDialog,{...input,like:LIKE_LABEL.source,unlike:UNLIKE_LABEL.source});
     assert.equal(panel.opened,true);
-    assert.equal((await engagePost(tool,request)).comment,'sent');
+    const custom={...request,commentText:'Bạn cần thêm thông tin về vị trí "Kỹ sư" không? 🙂'};
+    assert.equal((await engagePost(tool,{...request,commentText:''})).comment,'skipped');
+    assert.equal((await engagePost(tool,custom)).comment,'sent');
+    assert.equal((await engagePost(tool,custom)).comment,'already_present');
     assert.equal(await page.locator('#inside').getAttribute('aria-pressed'),'true');
     assert.equal(await page.evaluate(()=>window.wrongPost),undefined);
-    assert.deepEqual(await page.locator('p').allTextContents(),[FOLLOWUP_COMMENT]);
+    assert.deepEqual(await page.locator('p').allTextContents(),[custom.commentText]);
   }finally{await browser.close();}
 });
 

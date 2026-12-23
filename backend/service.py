@@ -3,7 +3,7 @@ import copy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import monotonic
-from .domain import approved, duplicates, now_iso, parse_time, revision, require_group_available
+from .domain import approved, comment_for, duplicates, now_iso, parse_time, revision, require_group_available
 from .posting_policy import INTERVAL_MINUTES, VIETNAM, daily_used, daily_limit, plan_next, posting_mode
 from .moderation import apply_observation, canonical_post_url
 
@@ -439,10 +439,12 @@ class Service:
             target.update(engagementStatus='done', engagementNote='Link bài này đã có lượt tương tác; không lặp lại.')
             self.store.save()
             return
-        target.update(engagementStatus='started', engagementAttemptedAt=now_iso(), engagementNote='Đang xác minh đúng bài để thích và bình luận.')
+        comment = comment_for(post, target['url'])
+        target.update(engagementStatus='started', engagementAttemptedAt=now_iso(), engagementNote='Đang xác minh đúng bài để tương tác.')
         self.store.save()
         try:
             result = await client.call('engagePost', groupUrl=target['url'], postUrl=link, caption=post['caption'],
+                                             commentText=comment,
                                              attemptedAt=target.get('attemptedAt'), verifiedPosted=True,
                                              openedPostToken=opened_token, commentOnly=target.get('commentOnly', False))
             data = (result or {}).get('data') or {}
@@ -457,7 +459,8 @@ class Service:
                 return
             if data.get('status') != 'done':
                 raise ValueError('Chưa xác nhận xong thao tác thích/bình luận.')
-            target.update(engagementStatus='done', engagementCompletedAt=now_iso(), engagementNote='Đã thích và đã có bình luận: Quan tâm đến vị trí thì ib mình nhé')
+            note = f'Đã thích và đã có bình luận: {comment}' if comment else 'Đã thích. Không đặt bình luận cho bài này.'
+            target.update(engagementStatus='done', engagementCompletedAt=now_iso(), engagementNote=note)
         except Exception as error:
             target.update(engagementStatus='uncertain', engagementNote=f'Chưa xác nhận tương tác: {error}. Không tự thử lại để tránh bình luận trùng.')
         self.store.save()

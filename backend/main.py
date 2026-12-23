@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from .browser import BrowserClient
-from .domain import approved, groups, locks_group, now_iso, parse_time, revision, require_group_available
+from .domain import DEFAULT_COMMENT, approved, groups, locks_group, now_iso, parse_time, revision, require_group_available
 from .service import Service, finish_dispatch, needs_send
 from .store import Store
 from .group_import import read_group_xlsx, categories, folded
@@ -25,6 +25,7 @@ class PostInput(BaseModel):
     position: str = Field(default='', max_length=180)
     positions: list[str] = Field(default_factory=list, max_length=50)
     caption: str = Field(default="", max_length=20000)
+    commentLines: str = Field(default=DEFAULT_COMMENT, max_length=20000)
     groupUrls: str | list[str] = ""
     intervalMinutes: int = Field(default=3, ge=1, le=1440)
     scheduleMode: Literal['default', 'once', 'batch'] = 'default'
@@ -167,6 +168,7 @@ def create_app(data_dir=None, browser=None, run_scheduler=True, *, extra_browser
                   "intervalMinutes": data.intervalMinutes, 'scheduleMode': data.scheduleMode, 'batchSize': data.batchSize,
                   'batchPauseMinutes': data.batchPauseMinutes, 'dailyLimit': data.dailyLimit, "status": data.status}
         values['postingMode'] = posting_mode(values)
+        values['commentLines'] = '\n'.join(line.strip() for line in data.commentLines.splitlines() if line.strip())
         return values
 
     @app.get("/api/health")
@@ -384,6 +386,7 @@ def create_app(data_dir=None, browser=None, run_scheduler=True, *, extra_browser
         async with svc().lock:
             original = svc().store.find(id)
             post = {"id": str(uuid4()), "input": copy.deepcopy(original["input"]), "caption": original["caption"],
+                    "commentLines": original.get('commentLines', DEFAULT_COMMENT),
                     "image": original.get("image"), "mode": "manual", "groupUrls": original["groupUrls"][:],
                     "targets": [{"url": url, "status": "pending"} for url in original["groupUrls"]], "status": "draft",
                     "intervalMinutes": original.get('intervalMinutes', 3), 'postingMode': posting_mode(original),

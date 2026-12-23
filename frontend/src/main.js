@@ -17,6 +17,7 @@ let groupLocks = [];
 let rejectedGroups = [];
 let workerCount = 1;
 let reviewMinutes = 10;
+const defaultComment = 'Quan tâm đến vị trí thì ib mình nhé';
 let editingIntervals = false;
 const counts=()=>Object.fromEntries(Object.keys(statuses).map(s=>[s,s==='all'?posts.length:posts.filter(p=>p.status===s).length]));
 function badge(status){return `<span class="badge ${esc(status)}"><i></i>${esc(statuses[status]||status)}</span>`;}
@@ -186,6 +187,10 @@ function openEditor(post=null){
   editorId=post?.id||null;
   $('editorDialog').innerHTML=`<div class="modal-head"><div><div class="eyebrow">NỘI DUNG CỦA BẠN</div><h2>${post?'Chỉnh sửa bài viết':'Tạo bài mới'}</h2></div><button class="icon-btn" data-close="editorDialog" aria-label="Đóng">×</button></div><form id="postForm"><label>Nội dung bài đăng<textarea name="caption" rows="9" maxlength="20000" placeholder="Dán nguyên văn nội dung tuyển dụng…">${esc(post?.caption||'')}</textarea><small>Giữ nguyên nội dung bạn viết. Có thể để trống khi lưu ý tưởng.</small></label><label>Các nhóm Facebook nhận bài<textarea name="groupUrls" rows="4" placeholder="https://www.facebook.com/groups/nhom-1/&#10;https://www.facebook.com/groups/nhom-2/">${esc(post?.groupUrls.join('\n')||'')}</textarea><small>Mỗi dòng một link, hoặc ngăn cách bằng dấu phẩy/chấm phẩy. Link trùng tự gộp.</small></label><div class="form-row"><label>Lưu vào trạng thái<select name="status">${['idea','draft','pending_review'].map(s=>`<option value="${s}" ${post?.status===s?'selected':''}>${statuses[s]}</option>`).join('')}</select></label><div class="posting-policy-label"><span>Chế độ đăng theo số nhóm</span><p id="postingPolicyPreview" class="posting-policy-preview"></p><small>Lịch chạy theo các tùy chọn đã lưu của bài.</small></div></div><div class="notice">Chọn nhóm cho phép tuyển dụng, tuân thủ nội quy từng nhóm. Khoảng nghỉ không bảo đảm bài tránh bị đánh dấu spam. Sửa bài hoặc danh sách nhóm sẽ hủy duyệt và lịch cũ.</div><div class="modal-footer"><button type="button" class="btn outline" data-close="editorDialog">Hủy</button><button type="submit" class="btn gold" id="savePostBtn">Lưu bài viết ↗</button></div></form>`;
   const form=$('postForm'),contentLabel=form.elements.caption.closest('label');
+  contentLabel.insertAdjacentHTML('afterend',`<label>Bình luận sau khi bài được đăng
+    <textarea name="commentLines" rows="4" maxlength="20000" placeholder="Mỗi dòng một bình luận"></textarea>
+    <small>Mỗi nhóm nhận một dòng theo thứ tự danh sách. Hết dòng thì quay lại dòng đầu. Bỏ qua dòng trống. Xóa hết nếu chỉ muốn Thích.</small></label>`);
+  form.elements.commentLines.value=post?.commentLines??defaultComment;
   form.elements.caption.rows=13;
   form.elements.caption.placeholder='Dán toàn bộ bài đăng ở đây: tiêu đề, địa điểm, các vị trí, yêu cầu, email và hashtag…';
   contentLabel.querySelector('small').textContent='Đăng nguyên văn cả bài, gồm tất cả vị trí, emoji, xuống dòng, email và hashtag. Không cần tách thành nhiều bài.';
@@ -211,6 +216,7 @@ function openDetail(id, groupUrl){
   ${ready&&!running?`<section class="schedule-section"><div><h3>Hẹn lịch (tùy chọn)</h3><p>Giờ Việt Nam (GMT+7). Hệ thống chọn lượt gửi đầu tiên từ thời điểm này theo cấu hình của bài.</p></div><form id="scheduleForm"><label>Thời điểm bắt đầu sớm nhất<input id="scheduleAt" type="datetime-local" required value="${requestedAt?dayKey(requestedAt)+'T'+timeLabel(requestedAt):''}"></label><button class="btn outline" type="submit">${p.status==='scheduled'?'Đổi lịch':'Hẹn lịch'}</button></form>${p.status==='scheduled'?`<div class="scheduled-label">Dự kiến bắt đầu lúc ${dateLabel(p.scheduledAt)} <button class="text-btn" data-action="cancel-schedule">Hủy lịch</button></div>`:''}</section>`:''}`;
   document.querySelector('#detailDialog .detail-actions').insertAdjacentHTML('beforeend',`<button class="btn danger delete-post" data-action="delete" ${running?'disabled title="Tạm dừng và đợi hàng chờ trước khi xóa"':''}>Xóa bài</button>`);
   document.querySelectorAll('#detailDialog .target-list .target a').forEach((link,index)=>{link.textContent=`${index+1}. ${groupName(p.targets[index].url)} ↗`;});
+  const comments=(p.commentLines??defaultComment).split('\n').filter(Boolean);
   document.querySelectorAll('#detailDialog .target-list .target').forEach((row,index)=>{
     const target=p.targets[index];
     const state=facebookState(target);
@@ -219,6 +225,10 @@ function openDetail(id, groupUrl){
     badge.textContent=target.skipped?'Gửi lỗi · Đã bỏ qua':facebookStates[state];
     badge.className=`badge facebook-badge ${state}`;
     if(target.url===dialog.dataset.groupUrl)row.setAttribute('aria-current','true');
+    if(!target.skipped&&!target.reviewAbandonedAt&&target.engagementStatus!=='done'){
+      const preview=comments.length?'Bình luận dự kiến · '+comments[index%comments.length]:'Chỉ Thích, không bình luận';
+      row.insertAdjacentHTML('beforeend',`<p>${esc(preview)}</p>`);
+    }
     if(target.engagementNote)row.insertAdjacentHTML('beforeend',`<p>Thích & bình luận: ${esc(target.engagementNote)}</p>`);
     if(['submitted','uncertain'].includes(target.status)){
       if(target.facebookPostUrl)row.insertAdjacentHTML('beforeend',`<p><a href="${esc(target.facebookPostUrl)}" target="_blank" rel="noopener noreferrer">Mở đúng bài Facebook ↗</a></p>`);

@@ -55,6 +55,18 @@ class AppTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200, result.text)
         return result.json()['post']
 
+    def test_rotate_comments_by_saved_group_order(self):
+        from backend.domain import comment_for
+        urls = [f'https://www.facebook.com/groups/{i}/' for i in range(1, 6)]
+        post = self.approve(self.create(groupUrls=urls, commentLines='  A 🙂 \r\n\n B \n'))
+        self.assertEqual(post['commentLines'], 'A 🙂\nB')
+        self.assertEqual([comment_for(post, urls[i]) for i in [2, 1, 3, 0, 4]], ['A 🙂','B','B','A 🙂','A 🙂'])
+        self.assertNotEqual(revision({**post,'commentLines':'B'}),post['approvedRevision'])
+        clone = self.client.post(f"/api/posts/{post['id']}/clone", json={}).json()['post']
+        self.assertEqual(clone['commentLines'], post['commentLines'])
+        empty = self.create(commentLines=' \n ')
+        self.assertEqual(comment_for(empty, urls[0]), '')
+
     def test_original_content_multiple_links_and_statuses(self):
         post = self.create()
         self.assertEqual(post['caption'], self.caption)

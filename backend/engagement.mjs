@@ -95,7 +95,8 @@ export function interactionCode(input) {
         }
       }
     }
-    const text=${JSON.stringify(FOLLOWUP_COMMENT)};
+    const text=${JSON.stringify(input.commentText ?? FOLLOWUP_COMMENT)};
+    if(!text)return {status:'done',like:'liked',comment:'skipped'};
     // Existing text is enough to skip a send; never risk a duplicate comment.
     if(await commentScope.getByText(text,{exact:true}).count())return {status:'done',like:'liked',comment:'already_present'};
     const editorName=/^(Write a comment|Comment as|Viết bình luận|Bình luận dưới tên)/i;

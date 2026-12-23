@@ -5,6 +5,17 @@ import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
+DEFAULT_COMMENT = 'Quan tâm đến vị trí thì ib mình nhé'
+
+
+def comment_for(post, url):
+    lines = post.get('commentLines', DEFAULT_COMMENT).splitlines()
+    if not lines:
+        return ''
+    if len(lines) == 1:
+        return lines[0]
+    return lines[post['groupUrls'].index(url) % len(lines)]
+
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
@@ -42,6 +53,8 @@ def groups(value):
 
 def revision(post):
     payload = [post["caption"], post.get("image"), post["groupUrls"]]
+    if 'commentLines' in post:
+        payload.append(post['commentLines'])
     if 'scheduleMode' in post:
         payload.append([post['scheduleMode'], post.get('intervalMinutes', 3), post.get('batchSize', 3), post.get('batchPauseMinutes', 30), post.get('dailyLimit', 12)])
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()

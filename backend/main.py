@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from .browser import BrowserClient
 from .domain import approved, groups, locks_group, now_iso, parse_time, revision, require_group_available
-from .service import Service
+from .service import Service, finish_dispatch, needs_send
 from .store import Store
 from .group_import import read_group_xlsx, categories, folded
 from .posting_policy import DAILY_LIMIT, INTERVAL_MINUTES, SLOT_TIMES, VIETNAM, daily_used, plan_next, posting_mode
@@ -430,7 +430,7 @@ def create_app(data_dir=None, browser=None, run_scheduler=True, *, extra_browser
                 raise ValueError("Tạm dừng hàng chờ trước khi đổi lịch.")
             approved(post)
             for target in post['targets']:
-                if target['status'] in {'pending', 'failed'}:
+                if needs_send(target):
                     require_group_available(svc().store.posts, target['url'])
             if any(t["status"] in {"uncertain", "submitting"} for t in post["targets"]):
                 raise ValueError("Kiểm tra kết quả các nhóm chưa rõ trước khi lên lịch.")
@@ -486,8 +486,7 @@ def create_app(data_dir=None, browser=None, run_scheduler=True, *, extra_browser
                 target["submittedAt"] = now_iso()
                 target['facebookApproval'] = 'pending'
                 svc().review_wakeup.set()
-            if all(t["status"] == "submitted" for t in post["targets"]):
-                post.update(status="published", publishedAt=now_iso())
+            finish_dispatch(post)
             svc().store.save()
             return payload(post)
 

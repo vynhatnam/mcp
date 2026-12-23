@@ -11,6 +11,34 @@ REVIEW_LIMIT = 3
 REVIEW_RETRY = timedelta(minutes=20)
 
 
+def group_prepare_error(error):
+    message = str(error).lower()
+    return any(marker in message for marker in (
+        'timeouterror: locator.', 'timeouterror: page.waitforselector',
+        'viết gì đó', 'write something', 'bạn viết gì đi', 'không thể đăng trong nhóm',
+        'không có quyền đăng', 'không tìm thấy ô viết bài', 'group_unavailable',
+    ))
+
+
+def needs_send(target):
+    return target['status'] in {'pending', 'failed'} and not target.get('skipped')
+
+
+def finish_dispatch(post):
+    targets = post['targets']
+    if not targets or any(t['status'] != 'submitted' and not t.get('skipped') for t in targets):
+        return False
+    skipped = sum(bool(t.get('skipped')) for t in targets)
+    sent = len(targets) - skipped
+    if sent:
+        post.update(status='published', publishedAt=post.get('publishedAt') or now_iso())
+    else:
+        post.update(status='draft', approvedRevision=None)
+    if skipped:
+        post['note'] = f'Đã gửi {sent}/{len(targets)} nhóm. Đã bỏ qua {skipped} nhóm lỗi.'
+    return True
+
+
 class Service:
     def __init__(self, store, browser, *, extra_browsers=()):
         self.store = store
@@ -37,7 +65,11 @@ class Service:
             post.setdefault('intervalMinutes', INTERVAL_MINUTES)
             post['postingMode'] = posting_mode(post)
             post.setdefault("scheduledAt", None)
+            migrated = False
             for target in post["targets"]:
+                if target['status'] == 'failed' and not target.get('skipped') and group_prepare_error(target.get('error')):
+                    target['skipped'] = True
+                    migrated = True
                 if target.get('facebookApproval') == 'rejected' or target.get('approvalCheckStatus') == 'rejected':
                     target['everRejected'] = True
                 if target.get('approvalCheckedAt'):
@@ -58,6 +90,9 @@ class Service:
                 if target["status"] == "submitting":
                     target["status"] = "uncertain"
                     target["error"] = "Ứng dụng dừng giữa lần gửi. Kiểm tra cả bài chờ duyệt trước khi xác nhận."
+            if migrated and not post.get('deletedAt'):
+                post['note'] = 'Đã bỏ qua nhóm lỗi. Bạn có thể tiếp tục với các nhóm chưa gửi.'
+                finish_dispatch(post)
             if post["status"] == "scheduled" and parse_time(post["scheduledAt"]) <= datetime.now(timezone.utc):
                 post.update(status="approved", scheduledAt=None, scheduleRevision=None, dispatchSlot=None,
                             note="Lịch đã qua khi máy chủ tắt. Bạn cần cho phép chạy lại.")
@@ -162,7 +197,7 @@ class Service:
             raise ValueError("Một hàng chờ hoặc thao tác trình duyệt khác đang chạy.")
         if any(t["status"] == "uncertain" for t in post["targets"]):
             raise ValueError("Có nhóm chưa rõ kết quả. Hãy kiểm tra và xác nhận trước.")
-        remaining = [t for t in post["targets"] if t["status"] in {"pending", "failed"}]
+        remaining = [t for t in post["targets"] if needs_send(t)]
         if not remaining:
             raise ValueError("Không còn nhóm cần gửi.")
         for target in remaining:
@@ -214,7 +249,7 @@ class Service:
             post = self.store.find(self.queue["postId"])
             if now < parse_time(self.queue["nextAt"]):
                 return
-            target = next((t for t in post["targets"] if t["status"] in {"pending", "failed"}), None)
+            target = next((t for t in post["targets"] if needs_send(t)), None)
             if not target:
                 self.stop("Đã xử lý hết danh sách nhóm.")
                 return
@@ -233,9 +268,11 @@ class Service:
 
     async def process(self, post, target):
         click_possible = False
+        preparing = True
         try:
             image = str(self.store.folder / post["image"]) if post.get("image") else None
             await self.browser.call("prepare", post=copy.deepcopy(post), url=target["url"], imagePath=image)
+            preparing = False
             async with self.lock:
                 if not self.queue["running"]:
                     return
@@ -257,15 +294,19 @@ class Service:
             await self.browser.call("publish", post=copy.deepcopy(post), url=target["url"])
             async with self.lock:
                 target.update(status="submitted", submittedAt=datetime.now(timezone.utc).isoformat(), facebookApproval='pending')
-                if all(t["status"] == "submitted" for t in post["targets"]):
-                    post.update(status="published", publishedAt=datetime.now(timezone.utc).isoformat())
-                    self.stop("Đã gửi hết danh sách. Bài có thể đang chờ quản trị viên duyệt.")
+                if finish_dispatch(post):
+                    self.stop(post.get('note') or "Đã gửi hết danh sách. Bài có thể đang chờ quản trị viên duyệt.")
                 self.store.save()
         except Exception as error:
             async with self.lock:
                 target.update(status="uncertain" if click_possible else "failed", error=str(error))
-                self.stop("Chưa rõ kết quả. Kiểm tra nhóm trước khi tiếp tục." if click_possible else f"Đã dừng: {error}")
-                post["note"] = self.queue["message"]
+                if preparing and group_prepare_error(error):
+                    target.update(skipped=True, skippedAt=now_iso())
+                    if finish_dispatch(post):
+                        self.stop(post['note'])
+                else:
+                    self.stop("Chưa rõ kết quả. Kiểm tra nhóm trước khi tiếp tục." if click_possible else f"Đã dừng: {error}")
+                    post["note"] = self.queue["message"]
                 self.store.save()
         finally:
             async with self.lock:
@@ -327,8 +368,8 @@ class Service:
                                       status='submitted', error=None,
                                       submittedAt=target.get('submittedAt') or target.get('attemptedAt') or now_iso(),
                                       approvalCheckNote='Đã ngừng theo dõi sau 3 lần kiểm tra. Bài này không còn khóa nhóm.')
-                if not post.get('deletedAt') and all(t['status']=='submitted' for t in post['targets']):
-                    post.update(status='published', publishedAt=post.get('publishedAt') or now_iso())
+                if not post.get('deletedAt'):
+                    finish_dispatch(post)
                 self.trigger_engagement(post, target, previous_approval)
                 self.store.save()
             if observation.get('status') == 'approved':

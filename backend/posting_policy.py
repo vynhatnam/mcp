@@ -40,6 +40,11 @@ def plan_next(posts, post, earliest, active_slot=None, *, immediate=False):
     due = earliest.astimezone(VIETNAM)
     history = attempts(posts)
     mode = posting_mode(post)
+    # Space out group visits without counting a skipped group as a send.
+    for target in post.get('targets', []):
+        if target.get('skippedAt'):
+            due = max(due, parse_time(target['skippedAt']).astimezone(VIETNAM)
+                      + timedelta(minutes=post.get('intervalMinutes', INTERVAL_MINUTES)))
     for target in history:
         stamp = target.get('submittedAt') or target['attemptedAt']
         due = max(due, parse_time(stamp).astimezone(VIETNAM) + timedelta(minutes=post.get('intervalMinutes', INTERVAL_MINUTES)))

@@ -381,7 +381,48 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(service.queue['running']);self.assertEqual(len(browser.calls),2)
         with self.assertRaises(ValueError):service.start_post(p)
 
-    async def test_prepare_error_stops_entire_queue(self):
+    async def test_group_timeout_skips_then_continues_without_retry(self):
+        class TimeoutBrowser(FakeBrowser):
+            async def call(self, action, **kwargs):
+                await super().call(action, **kwargs)
+                if kwargs['url'].endswith('/1/'):
+                    raise ValueError('### Error\nTimeoutError: locator.click: Timeout 30000ms exceeded. Viết gì đó')
+        browser=TimeoutBrowser()
+        service=Service(self.store,browser)
+        p=self.post()
+        service.start_post(p, immediate=True)
+        await service.tick()
+        first, second=p['targets']
+        self.assertTrue(first['skipped'])
+        self.assertNotIn('attemptedAt',first)
+        self.assertTrue(service.queue['running'])
+        self.assertEqual(parse_stamp(service.queue['nextAt']),parse_stamp(first['skippedAt'])+timedelta(minutes=15))
+        await service.tick()
+        self.assertEqual(len(browser.calls),1)
+        service.queue['nextAt']=first['skippedAt']=(datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat()
+        await service.tick()
+        self.assertEqual([args['url'] for _,args in browser.calls],[first['url'],second['url'],second['url']])
+        self.assertEqual(p['status'],'published')
+        self.assertIn('1/2',p['note'])
+        self.assertFalse(service.queue['running'])
+
+    async def test_existing_timeout_is_skipped_on_resume_and_last_error_finishes(self):
+        p=self.post()
+        p['targets'][0].update(status='failed',error='TimeoutError: locator.click: Timeout 30000ms exceeded.')
+        class Denied(FakeBrowser):
+            async def call(self, action, **kwargs):
+                await super().call(action, **kwargs)
+                raise ValueError('GROUP_UNAVAILABLE')
+        browser=Denied()
+        service=Service(self.store,browser)
+        service.start_post(p, immediate=True)
+        await service.tick()
+        self.assertEqual([args['url'] for _,args in browser.calls],[p['targets'][1]['url']])
+        self.assertFalse(service.queue['running'])
+        self.assertEqual(p['status'],'draft')
+        self.assertIn('0/2',p['note'])
+
+    async def test_browser_failure_stops_entire_queue(self):
         browser=FakeBrowser('prepare');service=Service(self.store,browser);p=self.post()
         service.start_post(p);await service.tick()
         self.assertEqual(p['targets'][0]['status'],'failed');self.assertFalse(service.queue['running'])

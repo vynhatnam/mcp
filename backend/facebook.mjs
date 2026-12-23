@@ -27,6 +27,9 @@ export function groupNameCode(url) {
 
 function preflight(url) {
   return `{
+    if (/^\\/(login|checkpoint|two_step_verification)/i.test(new URL(page.url()).pathname) || await page.locator('input[type="password"]:visible').count()) throw new Error('Cần đăng nhập hoặc xác minh Facebook.');
+    const unavailable = page.getByText(/bạn không thể đăng (?:bài )?(?:trong|vào|lên) nhóm này|you can.t post in this group|this group isn.t available|nhóm này hiện không khả dụng/i);
+    for (const item of await unavailable.all()) if (await item.isVisible()) throw new Error('GROUP_UNAVAILABLE: Không thể đăng trong nhóm này.');
     if (new URL(page.url()).pathname.replace(/\\/$/, '') !== new URL(${JSON.stringify(url)}).pathname.replace(/\\/$/, '')) throw new Error('Chưa vào đúng nhóm. Hãy đăng nhập và kiểm tra quyền đăng.');
     const warning = page.getByText(/temporarily blocked|you can.t post|we limit how often|tạm thời bị chặn|bạn đã bị chặn|bạn không thể đăng|chúng tôi hạn chế tần suất|tài khoản của bạn bị hạn chế/i);
     for (const item of await warning.all()) if (await item.isVisible()) throw new Error('Facebook hiển thị hạn chế. Hàng chờ dừng để bạn kiểm tra.');

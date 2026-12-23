@@ -163,7 +163,7 @@ function selectCalendarDay(date){
   selectedCalendarDay=date;renderCalendar();
   let dialog=$('calendarDayDialog');
   if(!dialog){dialog=document.createElement('dialog');dialog.id='calendarDayDialog';dialog.className='calendar-day-dialog';document.body.append(dialog);}
-  const available=posts.filter(p=>['approved','scheduled'].includes(p.status)&&!active(p.id)&&p.targets.some(t=>['pending','failed'].includes(t.status))&&!p.targets.some(t=>['uncertain','submitting'].includes(t.status)));
+  const available=posts.filter(p=>['approved','scheduled'].includes(p.status)&&!active(p.id)&&p.targets.some(t=>!t.skipped&&['pending','failed'].includes(t.status))&&!p.targets.some(t=>['uncertain','submitting'].includes(t.status)));
   const defaultTime=date===dayKey(new Date())?timeLabel(new Date(Date.now()+30*60000)):'09:00';
   dialog.innerHTML=`<div class="modal-head"><div><div class="eyebrow">CHỌN NGÀY ĐĂNG BÀI · GMT+7</div><h2>Ngày ${date.split('-').reverse().join('/')}</h2></div><button class="icon-btn" data-close="calendarDayDialog" aria-label="Đóng">×</button></div>${available.length?`<form id="calendarDayForm"><label>Bài viết đã duyệt<select id="calendarPost" required>${available.map(p=>`<option value="${esc(p.id)}">${esc(p.input.position)} · ${p.groupUrls.length} nhóm${p.status==='scheduled'?' · Đã có lịch':''}</option>`).join('')}</select></label><div id="calendarPostPreview" class="post-content"></div><p id="calendarPostSchedule" class="calendar-day-note"></p><label>Giờ đăng (giờ Việt Nam)<input id="calendarPostTime" type="time" value="${defaultTime}" required></label><label class="approval-check"><input id="calendarDayConsent" type="checkbox">Tôi cho phép tự đăng bản đã duyệt vào ngày và giờ này, tới các nhóm của bài viết.</label><div class="notice">Máy chủ FastAPI và phiên đăng nhập Facebook cần sẵn sàng khi đến lịch. Lịch chạy theo chế độ, số nhóm mỗi đợt và khoảng nghỉ đã lưu của bài.</div><div class="modal-footer"><button type="button" class="btn outline" data-close="calendarDayDialog">Hủy</button><button id="calendarDaySubmit" type="submit" class="btn gold" disabled>✓ Xác nhận ngày & lên lịch</button></div></form>`:'<div class="notice">Chưa có bài đã duyệt đủ điều kiện lên lịch. Bạn hãy tạo bài, thêm nhóm và duyệt trước, sau đó chọn ngày trên lịch.</div><div class="modal-footer"><button class="btn outline" data-close="calendarDayDialog">Đóng</button><button id="calendarCreatePost" class="btn gold">＋ Tạo bài mới</button></div>'}`;
   if(available.length){
@@ -216,7 +216,7 @@ function openDetail(id, groupUrl){
     const state=facebookState(target);
     row.classList.add(state);
     const badge=row.querySelector('span');
-    badge.textContent=facebookStates[state];
+    badge.textContent=target.skipped?'Gửi lỗi · Đã bỏ qua':facebookStates[state];
     badge.className=`badge facebook-badge ${state}`;
     if(target.url===dialog.dataset.groupUrl)row.setAttribute('aria-current','true');
     if(target.engagementNote)row.insertAdjacentHTML('beforeend',`<p>Thích & bình luận: ${esc(target.engagementNote)}</p>`);

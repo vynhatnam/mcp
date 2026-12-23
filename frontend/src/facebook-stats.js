@@ -53,6 +53,7 @@ export function renderFacebookStats(container, posts, groupName, rejectedGroups=
   container.querySelectorAll('[data-facebook-state]').forEach(button=>button.onclick=()=>{selected=button.dataset.facebookState;renderFacebookStats(container,posts,groupName,history);});
   container.querySelectorAll('.facebook-state-table tbody tr').forEach((row,index)=>{
     const {target}=shown[index];
+    if(target.skipped)row.querySelector('.facebook-badge').textContent='Gửi lỗi · Đã bỏ qua';
     if(history.has(target.url))row.cells[1].insertAdjacentHTML('afterbegin','<b class="rejection-star" title="Nhóm từng từ chối bài" aria-label="Nhóm từng từ chối bài">*</b> ');
     const progress=reviewProgress(target);
     if(progress)row.cells[3].insertAdjacentHTML('beforeend',`<small>${esc(progress)}</small>`);
